@@ -143,6 +143,14 @@ void main() {
   tearDown(() async {
     flusher.dispose();
     await pump();
+    // dispose() neither awaits nor cancels a commit already in flight, so the
+    // last flush can still be writing into `dir` here. Deleting under it raced
+    // roughly one run in twenty into PathNotFoundException — a red CI run with
+    // no code change behind it. Wait for the chain, then once more for anything
+    // its completion queued.
+    await store.idle;
+    await pump();
+    await store.idle;
     if (await dir.exists()) await dir.delete(recursive: true);
   });
 

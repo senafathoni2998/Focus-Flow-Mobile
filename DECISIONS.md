@@ -119,26 +119,21 @@ live under `com/focusflow/mobile/`; the manifest refers to them relatively (`.Ma
 `.FocusFlowWidgetProvider`) and the widget uses `context.packageName` at runtime, so nothing
 had a copy of the old id to leave stale.
 
-**F6b. Cleartext is narrowed by build type, not removed — because TLS does not exist yet.** ⚠️
-`android:usesCleartextTraffic="true"` permitted plain http to EVERY host on the internet
-for the sake of one LAN backend. It is now a network security config: debug and profile
-stay permissive (a dev build follows you between networks and its address changes with the
-wifi), **release denies cleartext** except loopback and `10.0.2.2`, the emulator's alias for
-its host — which is also the app's built-in default, so a release build on an emulator still
-works out of the box.
+**F6b. Cleartext is NOT narrowed by build type — the network security config does not reach dart:io.** ⚠️
+`android:usesCleartextTraffic="true"` was replaced by a per-build-type network security config
+(release: loopback and `10.0.2.2` only) in the belief that it narrowed WHERE a shipped build can
+send a bearer token. Verified on a device 2026-09-06: a release build carrying that config still
+sent the login POST and bearer-token GETs over plain http to a host the config forbids. Android
+enforces `cleartextTrafficPermitted` in its own HTTP stack and WebView only; Dio uses `dart:io`
+sockets, and Flutter's Dart-side mirror of the policy was reverted in 2.2. The config files stay
+as belt-and-braces for platform components the app does not use; they are not a control, and
+nothing needs adding to them to self-host over http.
 
-*Be clear about what this is not.* A bearer token on plain http is readable by anyone on the
-same network no matter which hosts are allowed. This narrows WHERE a shipped build can send
-one; it does not protect it in transit. **Only terminating TLS in front of the backend does**,
-and until that happens the tracked task stays open. Settings now says so on the Server URL row
-rather than leaving it in a README nobody re-reads.
-
-*The awkward consequence, stated rather than hidden:* the normal self-hosted case — a release
-APK against `http://192.168.x.x:3000` — now needs that host added to
-`android/app/src/main/res/xml/network_security_config.xml`. Android matches hostnames and IP
-literals, never CIDR, so "my LAN" cannot be expressed, and the platform decides before the app
-starts — which is why this is a build-time decision even though the server URL is a runtime
-setting. Debug builds are unaffected.
+*What is still true, and is now the whole story:* a bearer token on plain http is readable by
+anyone on the same network. **Only terminating TLS in front of the backend protects it**, and
+until that happens the tracked task stays open. Settings says so on the Server URL row,
+`docs/PRIVACY.md` no longer claims a release-build refusal, and the Data safety answer to
+"encrypted in transit" is No.
 
 **F6c. The API client does not follow redirects.** ✅
 `/api/v1/*` is a JSON API that never legitimately redirects. Following one meant anything that

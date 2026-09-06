@@ -1,43 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  THE RELEASE POLICY. Debug and profile builds override this file with a
-  permissive one (see src/debug and src/profile), so `flutter run` is unaffected
-  by anything here.
+  THE RELEASE CONFIG — and what it does not do. Debug and profile builds
+  override this file with a permissive one (see src/debug and src/profile), so
+  `flutter run` is unaffected by anything here.
 
-  This replaces `android:usesCleartextTraffic="true"` on <application>, which
-  permitted plain http to EVERY host on the internet for the sake of one LAN
-  backend. Narrowing it does not make cleartext safe — a bearer token on plain
-  http is readable by anyone on the same network, and only TLS fixes that — but
-  it does mean a shipped build cannot be talked into sending one anywhere
-  except the addresses named below.
+  Android enforces this config only in its own HTTP stack and in WebView, which
+  this app does not use: every request goes through Dio on dart:io sockets,
+  which ignore it. Verified on a device 2026-09-06 — a release build carrying
+  this file sent the login request and bearer-token requests over plain http to
+  a host it forbids. Flutter's Dart-side mirror of the policy was reverted in
+  Flutter 2.2, so there is nothing to switch on.
 
-  WHY THESE THREE. 127.0.0.1 and localhost are the device itself, unreachable
-  from any other machine. 10.0.2.2 is the Android emulator's alias for the host
-  it runs on, and it is the app's built-in default base URL — without it a
-  release build on an emulator fails every request out of the box, with a
-  connection error that says nothing about why.
+  It is kept as belt-and-braces for platform components a future dependency
+  might introduce, not as the cleartext control. Do NOT add your server here
+  expecting anything to change, and do not describe this file as a protection.
+  Only https:// on the server protects data in transit; the app warns on the
+  Server URL row when the configured origin is plain http.
 
-  Note the one imperfection, stated rather than hidden: on a PHYSICAL device
-  10.0.2.2 is an ordinary private address rather than an emulator alias, so this
-  entry is slightly wider there than it reads. It is kept because the emulator
-  case is common and the alternative is a build that silently cannot talk to
-  anything.
-
-  RUNNING A RELEASE BUILD AGAINST YOUR OWN http:// BACKEND: add its host below.
-  It has to be a literal host — Android's network security config matches
-  hostnames and IP literals, never CIDR ranges, so "my LAN" cannot be expressed.
-  That limitation is the reason this is a build-time decision and not a Settings
-  toggle: the app lets you change the server URL at runtime, but the platform
-  decides what cleartext is allowed before the app starts.
-
-      <domain includeSubdomains="false">192.0.2.20</domain>
-
-  (192.0.2.x is the RFC 5737 documentation range, chosen so that grepping this
-  file for "domain" cannot make the example look like a live entry. Replace it
-  with your actual address.)
-
-  The real fix is to put TLS in front of the backend and use https://, after
-  which nothing needs listing here at all.
+  WHY THESE THREE. 127.0.0.1 and localhost are the device itself. 10.0.2.2 is
+  the Android emulator's alias for the host it runs on, and the app's built-in
+  default base URL.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />

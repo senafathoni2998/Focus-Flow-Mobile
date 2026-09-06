@@ -92,26 +92,25 @@ The honest summary: **a bearer token sent over plain `http` is readable by anyon
 on the same network.** No setting in this app changes that. Only putting TLS in
 front of the backend and using `https://` does.
 
-What the app does do is refuse to make the exposure wider than it has to be.
 `android:usesCleartextTraffic="true"` used to allow plain http to *any* host;
-it is now a per-build-type network security config:
+it is now a per-build-type network security config — but be clear about what
+that governs. Android enforces that config in its own HTTP stack and in
+WebView. This app's requests go through Dio on `dart:io` sockets, which Android
+does not police and Flutter no longer does either (its Dart-side mirror of the
+policy was reverted in Flutter 2.2). Verified on a device: a release build
+carrying the strict config still sent the login request and bearer-token
+requests over plain http to a host the config forbids. **A release build sends
+plain http to whatever server address you set.**
 
-| Build | Cleartext policy | File |
+| Build | Config | File |
 | --- | --- | --- |
-| debug, profile | Allowed anywhere — a dev build follows you between networks | `android/app/src/{debug,profile}/res/xml/network_security_config.xml` |
-| **release** | **Denied**, except loopback and `10.0.2.2` (the emulator's alias for its host) | `android/app/src/main/res/xml/network_security_config.xml` |
+| debug, profile | permissive | `android/app/src/{debug,profile}/res/xml/network_security_config.xml` |
+| release | strict (loopback and `10.0.2.2` only) — belt-and-braces for platform components this app does not use, not the control | `android/app/src/main/res/xml/network_security_config.xml` |
 
-**Running a release build against your own `http://` backend** — which is the
-normal self-hosted case — needs its host added to the release file:
-
-```xml
-<domain includeSubdomains="false">192.168.1.20</domain>
-```
-
-It has to be a literal host. Android's network security config matches hostnames
-and IP literals, never CIDR ranges, so "my LAN" cannot be expressed. That is why
-this is a build-time decision even though the server URL itself is a runtime
-setting: the platform decides what cleartext is allowed before the app starts.
+**Running a release build against your own `http://` backend** — the normal
+self-hosted case — needs no change to any file: enter the address in Settings →
+Server URL, or via the server icon on the sign-in screen. The only protection in
+transit is `https://` on your server.
 
 Settings → Server URL shows a warning whenever the configured origin is `http`.
 

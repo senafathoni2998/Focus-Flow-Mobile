@@ -33,8 +33,8 @@ to that server and nowhere else.
 ## Encryption in transit
 
 Data is protected in transit **only if your server uses https**. The app warns
-on the Server URL row when the configured address is plain `http`, and release
-builds refuse cleartext to any host other than a device-local address.
+on the Server URL row when the configured address is plain `http`; it does not
+block plain `http` — a release build sends to whatever address you set.
 
 ## Deleting your data
 

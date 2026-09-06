@@ -17,7 +17,7 @@ class ListsController extends StateNotifier<AsyncValue<List<TaskList>>> {
   final Ref _ref;
   ListRepository get _repo => _ref.read(listRepositoryProvider);
   QueueFlusher get _queue => _ref.read(queueFlusherProvider);
-  List<TaskList> get _current => state.value ?? const [];
+  List<TaskList> get _current => state.valueOrNull ?? const [];
 
   /// Bumped by every refresh AND every server write, so a list response is only
   /// applied if nothing newer happened while it was in flight.

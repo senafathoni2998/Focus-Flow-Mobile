@@ -11,7 +11,7 @@ class SavedFiltersController extends StateNotifier<AsyncValue<List<SavedFilter>>
 
   final Ref _ref;
   SavedFilterRepository get _repo => _ref.read(savedFilterRepositoryProvider);
-  List<SavedFilter> get _current => state.value ?? const [];
+  List<SavedFilter> get _current => state.valueOrNull ?? const [];
 
   Future<void> load() async {
     state = const AsyncValue.loading();

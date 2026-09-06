@@ -18,7 +18,7 @@ final widgetSyncProvider = Provider<void>((ref) {
   // blank the widget to "nothing due", which is indistinguishable from
   // genuinely being done for the day.
   final tasks = ref.watch(tasksControllerProvider);
-  if (tasks.value == null) return;
+  if (!tasks.hasValue) return;
 
   // The CONTENT comes from the overlay. A task created offline is due today as
   // much as any other, and one ticked off offline must stop showing.

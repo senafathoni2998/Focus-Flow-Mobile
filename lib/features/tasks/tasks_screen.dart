@@ -40,7 +40,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   String _currentTitle() {
     final f = ref.watch(taskFilterProvider);
     if (f.tagId != null) {
-      final tags = ref.watch(tagsControllerProvider).value ?? const [];
+      final tags = ref.watch(tagsControllerProvider).valueOrNull ?? const [];
       for (final t in tags) {
         if (t.id == f.tagId) return '#${t.name}';
       }

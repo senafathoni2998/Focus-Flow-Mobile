@@ -170,7 +170,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   Widget build(BuildContext context) {
     final lists = ref.watch(allListsProvider);
     final goals = ref.watch(allGoalsProvider);
-    final knownTags = ref.watch(tagsControllerProvider).value ?? const [];
+    final knownTags = ref.watch(tagsControllerProvider).valueOrNull ?? const [];
     final suggestions = knownTags.where((t) => !_tags.contains(t.name)).take(8).toList();
 
     return Scaffold(

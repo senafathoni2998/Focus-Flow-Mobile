@@ -260,18 +260,18 @@ Supporting rules, each preventing something specific:
   row" path and silently discards the user's work. An unknown version makes it set the whole
   file aside instead.
 
-## Not in this version (scoped out; all are additive later)
+## Originally scoped out — all since shipped except where noted
 
-- **R1. Reminder delivery / local notifications.** ⚠️ The API (`/reminders/due`,
-  `/reminders/dispatch`) and the Dart repository exist, but the app doesn't yet poll and
-  raise device notifications. *Recommendation (next):* add `flutter_local_notifications`
-  + a foreground poller (mirrors the web's in-app dispatcher). Background delivery would
-  need Web Push/FCM.
-- **R2. Focus / Pomodoro timer UI.** Endpoints (`/sessions*`) exist; no timer screen yet.
-- **R3. Calendar & Matrix task views.** Mobile ships the **list** view + smart-list
-  horizons; the web's calendar/Eisenhower-matrix views aren't ported yet.
-- **R4. Saved filters, AI assistant/chat, multi-provider AI settings.** Web-only for now.
-- **R5. Home-screen widgets / deep links / share-to-app.** Future.
+- **R1. Reminder delivery / local notifications.** ✅ Shipped: `lib/providers/reminder_poller.dart`
+  polls `/reminders/due` in the foreground and raises them via `flutter_local_notifications`.
+  Background delivery, with the app closed, would still need Web Push/FCM.
+- **R2. Focus / Pomodoro timer UI.** ✅ Shipped: `lib/features/focus/focus_screen.dart`.
+- **R3. Calendar & Matrix task views.** ✅ Shipped: `lib/features/tasks/calendar_view.dart`,
+  `lib/features/tasks/matrix_view.dart`, beside the list view and smart-list horizons.
+- **R4. Saved filters and the AI assistant/chat.** ✅ Shipped (`lib/providers/saved_filters_provider.dart`,
+  `lib/features/chat/`). Multi-provider AI settings remain web-only.
+- **R5. Home-screen widget and share-to-app.** ✅ Shipped (`FocusFlowWidgetProvider`, `ACTION_SEND`
+  text/plain). Deep links remain future.
 
 ---
 
@@ -283,7 +283,6 @@ Supporting rules, each preventing something specific:
 - **O2 (❓):** Offline-first (F4) — want it?
 - **O3 (❓):** Public-internet exposure → add auth rate-limiting (B5) and consider HTTPS
   termination + shorter access-token TTL.
-- **O4 (❓):** Reminder notifications (R1) — worth doing next? (My recommendation: yes.)
 
 If you don't respond to the ❓ items, the ✅ defaults above stand and the app is fully
 usable as built.

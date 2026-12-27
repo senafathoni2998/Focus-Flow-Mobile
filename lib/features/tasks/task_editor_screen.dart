@@ -109,6 +109,9 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
       showError(context, 'Title is required');
       return;
     }
+    // A tag typed but not confirmed with the plus button is still on the screen,
+    // so it is part of what is being saved.
+    _addTag(_tagInput.text);
     setState(() => _saving = true);
     final ctrl = ref.read(tasksControllerProvider.notifier);
     try {

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/home_widget.dart';
+import 'auth_provider.dart';
 import 'filter_provider.dart';
 import 'tasks_provider.dart';
 
@@ -13,6 +14,12 @@ final homeWidgetServiceProvider = Provider<HomeWidgetService>((ref) => HomeWidge
 /// completion, a delete, or a task typed with no signal. There is no separate
 /// polling loop to drift out of sync with the app.
 final widgetSyncProvider = Provider<void>((ref) {
+  // Nothing until someone is signed in. AuthGate builds this on the very first
+  // frame, and watching the task list is what loads it. The saved server address
+  // has not been read yet at that point, so the list was requested from the
+  // built-in default, bearer token included, and never from the user's server.
+  if (!ref.watch(authControllerProvider.select((s) => s.isAuthenticated))) return;
+
   // The AsyncValue is still consulted, but only for its loading/error state:
   // publish real data or nothing. An error or a first load would otherwise
   // blank the widget to "nothing due", which is indistinguishable from

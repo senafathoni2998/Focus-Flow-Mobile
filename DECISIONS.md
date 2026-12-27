@@ -189,7 +189,8 @@ Supporting rules, each preventing something specific:
   Never mutating what we stored makes that unreachable rather than unlikely.
 - **Transport failures consume no retry budget**, only a widening delay. A fortnight at sea
   must not dead-letter a valid task. 5xx and 409 have separate bounded budgets; 409's exists
-  because `idempotency.ts` has no TTL and never releases a key stranded in `pending`.
+  because a server killed mid-request strands its key in `pending`. `idempotency.ts` hands such
+  a key to a retry after two minutes, but a server older than that never releases it.
 - **A fresh idempotency key is minted on 422 only.** For 400/403/404 the server already
   released the key, so reuse is legal and keeps the lost-response protection.
 - **Nothing is ever auto-discarded.** Failures land in Settings → Unsent changes with the

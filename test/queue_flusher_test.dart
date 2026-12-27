@@ -254,8 +254,8 @@ void main() {
   });
 
   test('409 has its own budget and reuses the key every time', () async {
-    // idempotency.ts never releases a key stranded in `pending`, so without a
-    // bound this would 409 until the phone died.
+    // A server from before the two-minute takeover never releases a key stranded
+    // in `pending`, so without a bound this would 409 until the phone died.
     flusher = build(<TransportResult>[http(409, retryAfter: 1)]);
     await flusher.submit(mkOp('a', assigns: 'local_a'));
     for (int i = 0; i < kPendingBudget + 2; i++) {

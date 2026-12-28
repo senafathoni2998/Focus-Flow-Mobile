@@ -26,7 +26,7 @@ class TaskFilter {
     this.listId, // null = all lists; 'inbox' = Inbox; else a list id
     this.tagId,
     this.search = '',
-    this.sort = 'default',
+    this.sort = 'manual',
     this.showCompleted = false,
   });
 
@@ -167,7 +167,7 @@ final visibleTasksProvider = Provider<List<Task>>((ref) {
   }
 
   switch (f.sort) {
-    case 'dueDate':
+    case 'due':
       list.sort((a, b) => _cmpNullableDate(a.dueDate, b.dueDate));
       break;
     case 'priority':
@@ -175,10 +175,6 @@ final visibleTasksProvider = Provider<List<Task>>((ref) {
       break;
     case 'title':
       list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
-      break;
-    case 'created':
-      // No createdAt on the client model; fall back to the server order.
-      list.sort((a, b) => (a.order ?? 0).compareTo(b.order ?? 0));
       break;
     default:
       list.sort((a, b) => (a.order ?? 0).compareTo(b.order ?? 0));

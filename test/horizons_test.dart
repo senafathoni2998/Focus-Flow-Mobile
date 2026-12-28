@@ -17,7 +17,7 @@ void main() {
       expect(dueIn('overdue'), <int>[-2, -1], reason: 'on $day');
       expect(dueIn('today'), <int>[-2, -1, 0], reason: 'on $day');
       expect(dueIn('tomorrow'), <int>[1], reason: 'on $day');
-      expect(dueIn('next7'), <int>[0, 1, 2, 3, 4, 5, 6], reason: 'on $day');
+      expect(dueIn('next7days'), <int>[0, 1, 2, 3, 4, 5, 6], reason: 'on $day');
     }
   });
 

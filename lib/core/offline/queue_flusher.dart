@@ -284,6 +284,30 @@ class QueueFlusher {
       );
     }
 
+    final QueuedOp? refused = _refused(op.target);
+    if (op.isDelete && isLocalId(op.target)) {
+      // Not while its create is on the wire, nor once that has been: a row may be
+      // there by now, which only the server can delete. `attempts` does not cover the
+      // first, because it is counted when a send FAILS.
+      final bool neverSent = _doc.ops.any((QueuedOp o) =>
+          o.assigns == op.target && o.attempts == 0 && o.id != _inFlightOpId);
+      if (neverSent || refused != null) {
+        await _deleteHere(op.target);
+        kick();
+        return (outcome: SubmitOutcome.sent, response: null);
+      }
+    }
+    if (refused != null) {
+      // A PATCH is an edit of the row itself.
+      if (op.method == 'PATCH') return _createAgain(refused, op);
+      // A tick does not show while the task is refused, so it may come twice. A task
+      // that repeats would skip a day.
+      if (op.kind == OpKind.completeTask &&
+          _doc.dead.any((QueuedOp o) => o.kind == op.kind && o.target == op.target)) {
+        return (outcome: SubmitOutcome.deferred, response: null);
+      }
+    }
+
     if (_doc.ops.length >= kMaxPending) throw const QueueFullException();
 
     // Not "or a timer is running": one is left behind when "Retry now" does not
@@ -292,32 +316,7 @@ class QueueFlusher {
     final int seq = _doc.seq + 1;
     final QueuedOp staged = _rebased(op.copyWith(seq: seq));
 
-    List<QueuedOp> ops = <QueuedOp>[..._doc.ops, staged];
-
-    // A task typed and then deleted while still offline should never touch the
-    // network at all.
-    //
-    // NOT while its create is on the wire. `submit()` deliberately runs without
-    // the single-flight guard (it must stay responsive while the queue drains),
-    // so without this check the collapse could delete the very op a send was
-    // awaiting — and the outcome handler would then act on whatever had moved
-    // into its place. `attempts` does not cover this: it is incremented when a
-    // send FAILS, so an op still in flight is sitting at attempts == 0.
-    final bool createIsInFlight = _inFlightOpId != null &&
-        ops.any((QueuedOp o) =>
-            o.id == _inFlightOpId &&
-            o.kind == OpKind.createTask &&
-            o.assigns == staged.target);
-    if (staged.kind == OpKind.deleteTask &&
-        isLocalId(staged.target) &&
-        !createIsInFlight) {
-      final List<QueuedOp>? collapsed =
-          cancelCreateThenDelete(ops, staged.target);
-      if (collapsed != null) {
-        await _commit(_doc.copyWith(seq: seq, ops: collapsed));
-        return (outcome: SubmitOutcome.sent, response: null);
-      }
-    }
+    final List<QueuedOp> ops = <QueuedOp>[..._doc.ops, staged];
 
     // Tapping + five times is one request that says +5, not five queued behind
     // each other. Only ever merges into an op that has never been on the wire
@@ -364,7 +363,7 @@ class QueueFlusher {
       if (!r.isReady) {
         await _dieHead(head,
             reason: DeadReason.orphaned,
-            message: 'the task it belongs to was never created');
+            message: 'What it belongs to was not saved.');
         return (outcome: SubmitOutcome.deferred, response: null);
       }
 
@@ -522,7 +521,7 @@ class QueueFlusher {
         // parent lookup or, worse, create an orphan the user can never find.
         await _dieHead(head,
             reason: DeadReason.orphaned,
-            message: 'the task it belongs to was never created');
+            message: 'What it belongs to was not saved.');
         continue;
       }
 
@@ -601,8 +600,8 @@ class QueueFlusher {
         head.copyWith(
           // `attempts` still increments. It counts times this op was put ON THE
           // WIRE, which is not the same as times it was charged a budget — and
-          // the difference matters: cancelCreateThenDelete only annihilates a
-          // create at attempts == 0, because after even an unanswered send the
+          // the difference matters: `submit` only drops a create together with its
+          // delete at attempts == 0, because after even an unanswered send the
           // server may hold a row that only the delete can clean up. The two
           // budget counters below are untouched, which is what "transport
           // failures are free" actually means.
@@ -808,13 +807,18 @@ class QueueFlusher {
     // dependent, all from a single cause.
     final String? assigns = head.assigns;
     if (assigns != null) {
+      if (remaining.any((QueuedOp o) => o.isDelete && o.target == assigns)) {
+        // It was deleted while it waited, so there is nobody to tell.
+        await _deleteHere(assigns);
+        return;
+      }
       final Set<String> doomed = cascadeFrom(remaining, assigns);
       if (doomed.isNotEmpty) {
         for (final QueuedOp op in remaining) {
           if (!doomed.contains(op.id)) continue;
           dying.add(op.copyWith(
             reason: DeadReason.orphaned,
-            errorMessage: 'the task it belongs to was never created',
+            errorMessage: 'What it belongs to was not saved.',
             diedAtMs: now,
           ));
         }
@@ -835,23 +839,105 @@ class QueueFlusher {
         _doc.copyWith(ops: remaining, dead: dead, droppedDead: dropped));
   }
 
+  // --- rows that the server refused ------------------------------------------
+
+  /// The create of the row [localId], if that is what the server refused.
+  QueuedOp? _refused(String localId) =>
+      _doc.dead.where((QueuedOp o) => o.assigns == localId).firstOrNull;
+
+  /// Delete a row that the server does not have. See [withoutRow] for what stays.
+  Future<void> _deleteHere(String localId) async {
+    final Set<String> waiting = cascadeFrom(_doc.dead, localId);
+    final List<QueuedOp> left =
+        withoutRow(<QueuedOp>[..._doc.dead, ..._doc.ops], localId);
+    await _commit(_inLineAgain(
+      _doc.copyWith(
+        ops: left.where((QueuedOp o) => o.reason == null).toList(),
+        dead: left.where((QueuedOp o) => o.reason != null).toList(),
+      ),
+      waiting,
+    ));
+  }
+
+  /// Offer the server a row that it refused, now with [edit] taken in.
+  Future<({SubmitOutcome outcome, Map<String, dynamic>? response})> _createAgain(
+      QueuedOp refused, QueuedOp edit) async {
+    bool isEdit(QueuedOp o) => o.method == 'PATCH' && o.target == edit.target;
+    final Set<String> waiting = cascadeFrom(_doc.dead, edit.target);
+    await _commit(_inLineAgain(
+      _doc.copyWith(
+        seq: _doc.seq + 1,
+        ops: <QueuedOp>[
+          ..._doc.ops,
+          createAgain(refused, <QueuedOp>[..._doc.dead.where(isEdit), edit])
+              .copyWith(seq: _doc.seq + 1),
+        ],
+        dead: _doc.dead
+            .where((QueuedOp o) => o.id != refused.id && !isEdit(o))
+            .toList(),
+      ),
+      waiting,
+    ));
+    await flush();
+    final QueuedOp? again = _refused(edit.target);
+    if (again != null) {
+      throw ApiException(
+        again.errorMessage ?? 'Could not save this change.',
+        statusCode: again.errorStatus,
+        hadResponse: true,
+      );
+    }
+    return (
+      outcome: _doc.ops.any((QueuedOp o) => o.id == refused.id)
+          ? SubmitOutcome.deferred
+          : SubmitOutcome.sent,
+      response: null,
+    );
+  }
+
+  /// [doc] with [waiting], which never went out for want of a row that was refused,
+  /// back at the end of the line.
+  QueueDoc _inLineAgain(QueueDoc doc, Set<String> waiting) {
+    int seq = doc.seq;
+    final List<QueuedOp> ops = <QueuedOp>[
+      ...doc.ops,
+      for (final QueuedOp o in doc.dead)
+        if (waiting.contains(o.id)) _revived(o, ++seq),
+    ];
+    return doc.copyWith(
+      seq: seq,
+      ops: ops,
+      dead: doc.dead.where((QueuedOp o) => !waiting.contains(o.id)).toList(),
+    );
+  }
+
   // --- dead-letter actions ---------------------------------------------------
 
-  /// Put a failed write back in the queue.
+  /// Put a failed write back in the queue, with what was only waiting for it.
+  Future<void> retryDead(String opId) async {
+    final QueuedOp? dead = _doc.dead.where((QueuedOp o) => o.id == opId).firstOrNull;
+    if (dead == null) return;
+    await _commit(_inLineAgain(
+      _doc.copyWith(
+        seq: _doc.seq + 1,
+        ops: <QueuedOp>[..._doc.ops, _revived(dead, _doc.seq + 1)],
+        dead: _doc.dead.where((QueuedOp o) => o.id != opId).toList(),
+      ),
+      cascadeFrom(_doc.dead, dead.assigns ?? ''),
+    ));
+    kick();
+  }
+
+  /// [dead] as a write that has yet to go out.
   ///
   /// THE KEY RULE. For 400/403/404 the server already released the key when the
   /// handler returned non-2xx, so reusing it is both legal and desirable — it
   /// keeps the lost-response protection. A 422 is different: it is thrown BEFORE
   /// the handler runs, so nothing was released and the key is still bound to the
   /// other body hash. Retrying with it would 422 forever.
-  Future<void> retryDead(String opId) async {
-    final int i = _doc.dead.indexWhere((QueuedOp o) => o.id == opId);
-    if (i < 0) return;
-    final QueuedOp dead = _doc.dead[i];
-
-    final QueuedOp revived = QueuedOp(
+  QueuedOp _revived(QueuedOp dead, int seq) => QueuedOp(
       id: dead.id,
-      seq: _doc.seq + 1,
+      seq: seq,
       kind: dead.kind,
       target: dead.target,
       assigns: dead.assigns,
@@ -866,22 +952,13 @@ class QueueFlusher {
       summary: dead.summary,
       createdAtMs: _nowMs(),
       // CARRIED OVER, not reset. `attempts` means "times this reached the
-      // wire", and cancelCreateThenDelete relies on it: a create that was sent
-      // and merely lost its answer may already exist on the server, so only the
-      // delete can clean it up. Resetting it to 0 re-armed the annihilation and
+      // wire", and `submit` relies on it: a create that was sent and merely lost
+      // its answer may already exist on the server, so only the delete can clean
+      // it up. Resetting it to 0 had both dropped without being sent, and
       // would have leaked that row. The two BUDGET counters do start fresh —
       // that is the point of retrying.
       attempts: dead.attempts,
       );
-
-    final List<QueuedOp> deadList = <QueuedOp>[..._doc.dead]..removeAt(i);
-    await _commit(_doc.copyWith(
-      seq: _doc.seq + 1,
-      ops: <QueuedOp>[..._doc.ops, revived],
-      dead: deadList,
-    ));
-    kick();
-  }
 
   Future<void> discardDead(String opId) async {
     final List<QueuedOp> deadList =

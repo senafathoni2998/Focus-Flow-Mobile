@@ -5,6 +5,7 @@ import '../../core/constants.dart';
 import '../../core/date_format.dart';
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
+import '../../providers/lists_provider.dart';
 import '../../providers/tags_provider.dart';
 import '../../core/offline/queue_flusher.dart';
 import '../../providers/tasks_provider.dart';
@@ -35,6 +36,8 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   late final TextEditingController _title;
   late final TextEditingController _desc;
   final _tagInput = TextEditingController();
+  // Here and not in the section itself, which is gone while it is scrolled away.
+  final _stepInput = TextEditingController();
 
   String _priority = 'medium';
   DateTime? _dueDate;
@@ -67,6 +70,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     _title.dispose();
     _desc.dispose();
     _tagInput.dispose();
+    _stepInput.dispose();
     super.dispose();
   }
 
@@ -103,6 +107,33 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     _tagInput.clear();
   }
 
+  /// The steps being added, one after the other.
+  Future<bool> _addingSteps = Future.value(true);
+
+  /// Add the step that was typed, if there is one. Says whether none is left to add.
+  Future<bool> _addStep(String? listId) =>
+      _addingSteps = _addingSteps.then((_) => _addTypedStep(listId));
+
+  Future<bool> _addTypedStep(String? listId) async {
+    if (!mounted) return true;
+    final title = _stepInput.text.trim();
+    if (title.isEmpty) return true;
+    try {
+      final outcome = await ref.read(tasksControllerProvider.notifier).create({
+        'title': title,
+        'parentTaskId': widget.task!.id,
+        if (listId != null) 'listId': listId,
+      });
+      if (!mounted) return true;
+      if (outcome == SubmitOutcome.deferred) showOfflineSaved(context);
+      if (_stepInput.text.trim() == title) _stepInput.clear(); // or it is the next one
+      return true;
+    } catch (e) {
+      if (mounted) showError(context, e);
+      return false;
+    }
+  }
+
   Future<void> _save() async {
     final title = _title.text.trim();
     if (title.isEmpty) {
@@ -112,17 +143,25 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     // A tag typed but not confirmed with the plus button is still on the screen,
     // so it is part of what is being saved.
     _addTag(_tagInput.text);
+    // A list that is gone shows as Inbox, so that is where the task goes. One that
+    // has not come yet shows as Inbox too.
+    final bool gone = ref.read(listsControllerProvider).hasValue &&
+        !ref.read(allListsProvider).any((l) => l.id == _listId);
+    final String? listId = gone ? null : _listId;
     setState(() => _saving = true);
     final ctrl = ref.read(tasksControllerProvider.notifier);
     try {
       final SubmitOutcome outcome;
       if (_isEdit) {
+        // So is a step. It goes first: once the task is saved this form is closed,
+        // and nobody would read that the step was refused.
+        if (!await _addStep(listId)) return;
         outcome = await ctrl.update(widget.task!.id, {
           'title': title,
           'description': _desc.text.trim().isEmpty ? null : _desc.text.trim(),
           'priority': _priority,
           'dueDate': _dueDate != null ? Dates.ymd(_dueDate!) : '',
-          'listId': _listId,
+          'listId': listId,
           'goalId': _goalId,
           'tags': _tags,
           'reminders': _reminders.map(Dates.utcIso).toList(),
@@ -134,7 +173,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           if (_desc.text.trim().isNotEmpty) 'description': _desc.text.trim(),
           'priority': _priority,
           if (_dueDate != null) 'dueDate': Dates.ymd(_dueDate!),
-          if (_listId != null) 'listId': _listId,
+          if (listId != null) 'listId': listId,
           if (_goalId != null) 'goalId': _goalId,
           if (_tags.isNotEmpty) 'tags': _tags,
           if (_reminders.isNotEmpty) 'reminders': _reminders.map(Dates.utcIso).toList(),
@@ -325,7 +364,11 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           ),
           if (_isEdit) ...[
             const SizedBox(height: 24),
-            _SubtasksSection(parent: widget.task!),
+            _SubtasksSection(
+              parent: widget.task!,
+              input: _stepInput,
+              onAdd: () => _addStep(widget.task!.listId),
+            ),
           ],
         ],
       ),
@@ -349,59 +392,23 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
 }
 
 /// Subtask checklist shown inside the editor (edit mode only).
-class _SubtasksSection extends ConsumerStatefulWidget {
-  const _SubtasksSection({required this.parent});
+class _SubtasksSection extends ConsumerWidget {
+  const _SubtasksSection({required this.parent, required this.input, required this.onAdd});
   final Task parent;
+  final TextEditingController input;
+  final VoidCallback onAdd;
 
   @override
-  ConsumerState<_SubtasksSection> createState() => _SubtasksSectionState();
-}
-
-class _SubtasksSectionState extends ConsumerState<_SubtasksSection> {
-  final _input = TextEditingController();
-  bool _busy = false;
-
-  @override
-  void dispose() {
-    _input.dispose();
-    super.dispose();
-  }
-
-  Future<void> _add() async {
-    final title = _input.text.trim();
-    if (title.isEmpty) return;
-    setState(() => _busy = true);
-    try {
-      final outcome = await ref.read(tasksControllerProvider.notifier).create({
-        'title': title,
-        'parentTaskId': widget.parent.id,
-        if (widget.parent.listId != null) 'listId': widget.parent.listId,
-      });
-      if (outcome == SubmitOutcome.deferred && mounted) showOfflineSaved(context);
-      _input.clear();
-    } catch (e) {
-      if (mounted) showError(context, e);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _toggle(Task sub) async {
-    final ctrl = ref.read(tasksControllerProvider.notifier);
-    try {
-      if (sub.isCompleted) {
-        await ctrl.update(sub.id, {'status': 'todo'});
-      } else {
-        await ctrl.complete(sub.id);
+  Widget build(BuildContext context, WidgetRef ref) {
+    Future<void> change(Future<void> Function(TasksController tasks) how) async {
+      try {
+        await how(ref.read(tasksControllerProvider.notifier));
+      } catch (e) {
+        if (context.mounted) showError(context, e);
       }
-    } catch (e) {
-      if (mounted) showError(context, e);
     }
-  }
 
-  @override
-  Widget build(BuildContext context) {
-    final subs = ref.watch(subtasksByParentProvider)[widget.parent.id] ?? const [];
+    final subs = ref.watch(subtasksByParentProvider)[parent.id] ?? const [];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -413,7 +420,8 @@ class _SubtasksSectionState extends ConsumerState<_SubtasksSection> {
               leading: IconButton(
                 icon: Icon(s.isCompleted ? Icons.check_circle : Icons.radio_button_unchecked),
                 color: s.isCompleted ? Theme.of(context).colorScheme.primary : null,
-                onPressed: () => _toggle(s),
+                onPressed: () => change((tasks) =>
+                    s.isCompleted ? tasks.update(s.id, {'status': 'todo'}) : tasks.complete(s.id)),
               ),
               title: Text(
                 s.title,
@@ -423,19 +431,19 @@ class _SubtasksSectionState extends ConsumerState<_SubtasksSection> {
               ),
               trailing: IconButton(
                 icon: const Icon(Icons.clear, size: 18),
-                onPressed: () => ref.read(tasksControllerProvider.notifier).delete(s.id),
+                onPressed: () => change((tasks) => tasks.delete(s.id)),
               ),
             )),
         Row(
           children: [
             Expanded(
               child: TextField(
-                controller: _input,
+                controller: input,
                 decoration: const InputDecoration(hintText: 'Add a subtask', isDense: true),
-                onSubmitted: (_) => _add(),
+                onSubmitted: (_) => onAdd(),
               ),
             ),
-            IconButton(onPressed: _busy ? null : _add, icon: const Icon(Icons.add)),
+            IconButton(onPressed: onAdd, icon: const Icon(Icons.add)),
           ],
         ),
       ],

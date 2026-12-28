@@ -311,6 +311,7 @@ class QueuedOp {
     /// Only the flusher sets this, when it assigns the op its FIFO position at
     /// enqueue. Nothing else may ever renumber an op.
     int? seq,
+    List<String>? deps,
     Map<String, dynamic>? body,
     int? attempts,
     int? serverAttempts,
@@ -328,7 +329,7 @@ class QueuedOp {
       kind: kind,
       target: target,
       assigns: assigns,
-      deps: deps,
+      deps: deps ?? this.deps,
       body: body ?? this.body,
       key: key ?? this.key,
       summary: summary,
@@ -701,34 +702,70 @@ Set<String> cascadeFrom(List<QueuedOp> ops, String deadLocalId) {
   return doomed;
 }
 
-/// A task typed and then deleted while offline should never touch the network.
-///
-/// Returns the ops that remain, or null to keep everything as-is.
-///
-/// The `attempts == 0` guard is load-bearing: once the create has been attempted
-/// its outcome is unknown, so a server row may exist that only the delete can
-/// clean up. Dropping both then would leak a task the user thinks they deleted.
-List<QueuedOp>? cancelCreateThenDelete(List<QueuedOp> ops, String localId) {
-  QueuedOp? create;
-  QueuedOp? del;
-  for (final QueuedOp op in ops) {
-    if (op.kind == OpKind.createTask && op.assigns == localId) create = op;
-    if (op.kind == OpKind.deleteTask && op.target == localId) del = op;
-  }
-  if (create == null || del == null) return null;
-  if (create.attempts != 0) return null;
+/// What is left of [ops] once a row that exists only here is deleted, by the rules
+/// that the server has for one of its own. What was done to the row goes along, and
+/// so do the steps of a task. What only points at it stays, and lets go of it: a task
+/// is still a task without its list, and time spent on a task has still been spent.
+List<QueuedOp> withoutRow(List<QueuedOp> ops, String localId) {
+  final List<QueuedOp> left = <QueuedOp>[
+    for (final QueuedOp op in ops)
+      if (op.assigns != localId && op.target != localId)
+        op.deps.contains(localId)
+            ? op.copyWith(
+                deps: op.deps.where((String id) => id != localId).toList(),
+                body: <String, dynamic>{
+                  for (final MapEntry<String, dynamic> field
+                      in (op.body ?? const <String, dynamic>{}).entries)
+                    if (field.value != localId)
+                      field.key: field.value
+                    else if (op.method == 'PATCH')
+                      // An edit has to say so. Left out, a task would stay in the
+                      // list that it was moved from.
+                      field.key: null,
+                },
+              )
+            : op,
+  ];
+  return ops
+      .where((QueuedOp op) => op.body?['parentTaskId'] == localId)
+      .map((QueuedOp op) => op.assigns)
+      .whereType<String>()
+      .fold(left, withoutRow);
+}
 
-  final Set<String> doomed = cascadeFrom(ops, localId)
-    ..add(create.id)
-    ..add(del.id);
-  return ops.where((QueuedOp o) => !doomed.contains(o.id)).toList();
+/// [create], which the server refused, with the [edits] of that row taken in, to be
+/// sent as new. There is no row to change, but this may be just what it takes: a task
+/// put in another list, because the one it was typed into is gone.
+QueuedOp createAgain(QueuedOp create, Iterable<QueuedOp> edits) {
+  final Map<String, dynamic> body = <String, dynamic>{
+    ...?create.body,
+    for (final QueuedOp edit in edits) ...?edit.body,
+  }
+    // An edit has to say that a field is empty. Creating a row, it is left out.
+    ..removeWhere((_, Object? value) => value == null || value == '');
+  return QueuedOp(
+    id: create.id,
+    seq: create.seq,
+    kind: create.kind,
+    target: create.target,
+    assigns: create.assigns,
+    deps: <String>[
+      for (final String field in kIdBearingBodyKeys)
+        if (body[field] case final String id when isLocalId(id)) id,
+    ],
+    body: body,
+    // The server holds the old key to the old body.
+    key: newIdempotencyKey(),
+    summary: summaryFor(create.kind, body, ''),
+    createdAtMs: create.createdAtMs,
+    attempts: create.attempts,
+  );
 }
 
 /// Merge a just-staged delta into the op immediately before it.
 ///
-/// [ops] must already END with [staged], the same convention
-/// [cancelCreateThenDelete] uses. Returns the ops that remain, or null to change
-/// nothing.
+/// [ops] must already END with [staged]. Returns the ops that remain, or null to
+/// change nothing.
 ///
 /// WHY MERGE AT ALL. Eight taps on a water habit while offline is eight ops,
 /// eight round trips through a single-flight FIFO queue, and eight idempotency
@@ -737,8 +774,7 @@ List<QueuedOp>? cancelCreateThenDelete(List<QueuedOp> ops, String localId) {
 ///
 /// WHY IT IS SAFE, WHICH IS THE ONLY REASON IT IS ALLOWED:
 ///   * `attempts == 0` — the previous op has never been on the wire, so nothing
-///     of it can exist on the server. This is the same guard
-///     `cancelCreateThenDelete` turns on, for the same reason.
+///     of it can exist on the server.
 ///   * NOT the op in flight. `attempts` does not cover that: it is incremented
 ///     when a send FAILS, so an op awaiting its answer still reads 0.
 ///   * A FRESH idempotency key. Both merged keys were minted and never used, so
@@ -746,9 +782,8 @@ List<QueuedOp>? cancelCreateThenDelete(List<QueuedOp> ops, String localId) {
 ///     exactly the 422 that wedges a write permanently.
 ///   * The frozen `date` must match. Two taps either side of midnight are two
 ///     different days on the server and must stay two requests.
-///
-/// A sum of ZERO annihilates the pair: tapping + then − while offline should
-/// never reach the network at all.
+///   * The same direction. The server stops at 0, and a goal at 100%, after EACH of
+///     them: at 0%, −10 and then +10 is 10%, and their sum would be nothing.
 List<QueuedOp>? coalesceDelta(
   List<QueuedOp> ops,
   QueuedOp staged, {
@@ -765,18 +800,14 @@ List<QueuedOp>? coalesceDelta(
 
   final num? a = deltaOf(prev);
   final num? b = deltaOf(staged);
-  if (a == null || b == null) return null;
-
-  final List<QueuedOp> head = ops.sublist(0, ops.length - 2);
-  final num sum = a + b;
-  if (sum == 0) return head;
+  if (a == null || b == null || a.sign != b.sign) return null;
 
   final Map<String, dynamic> body = <String, dynamic>{
     ...?prev.body,
-    'delta': sum,
+    'delta': a + b,
   };
   return <QueuedOp>[
-    ...head,
+    ...ops.sublist(0, ops.length - 2),
     QueuedOp(
       // The EARLIER op's id and seq are kept: it holds the FIFO position the
       // merged intent started at, and the badge on screen is already keyed to

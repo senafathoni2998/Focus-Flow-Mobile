@@ -26,6 +26,12 @@ const Map<String, String> _types = <String, String>{
   'focusSessions': 'focusSession',
 };
 
+/// The collections that go by another name in an address.
+const Map<String, String> _addresses = <String, String>{
+  'saved-filters': 'savedFilters',
+  'sessions': 'focusSessions',
+};
+
 /// A backend small enough to read, on a real socket.
 ///
 /// It keeps rows, and answers the list endpoints and `GET /sync` the way the real
@@ -149,7 +155,8 @@ class FakeServer {
   (int, Object?) _answer(
       String account, String method, String path, Map<String, String> query, Row body) {
     final List<String> parts = path.split('/').skip(1).toList();
-    final String collection = parts.first == 'saved-filters' ? 'savedFilters' : parts.first;
+    final String collection = _addresses[parts.first] ?? parts.first;
+    final bool sessions = collection == 'focusSessions';
 
     if (path == '/auth/login') {
       final String id = body['email'] as String;
@@ -186,15 +193,24 @@ class FakeServer {
     }
     if (!_types.containsKey(collection)) return (404, <String, dynamic>{'error': 'no such page'});
     if (method == 'GET') {
-      return (200, <String, dynamic>{collection: rows(collection, account: account).toList()});
+      return (200, <String, dynamic>{
+        sessions ? 'sessions' : collection: rows(collection, account: account).toList(),
+      });
     }
 
     // The answer to a write leaves out what the server works out for a list only.
     Row written(String id) => <String, dynamic>{
-          _types[collection]!: <String, dynamic>{...row(collection, id, account: account)!}
+          sessions ? 'session' : _types[collection]!: <String, dynamic>{...row(collection, id, account: account)!}
             ..removeWhere((String k, _) =>
                 const <String>['stats', 'progress', 'taskTotal', 'taskCompleted'].contains(k)),
         };
+    final Object? list = body['listId'];
+    if (collection == 'tasks' && list != null && row('lists', '$list', account: account) == null) {
+      return (404, <String, dynamic>{'error': 'List not found'});
+    }
+    if (collection == 'lists' && '${body['name']}'.length > 100) {
+      return (400, <String, dynamic>{'error': 'Name is too long'});
+    }
     if (method == 'POST' && parts.length == 1) {
       final String id = 'new${++_made}';
       put(collection, <String, dynamic>{...body, 'id': id}, account: account);

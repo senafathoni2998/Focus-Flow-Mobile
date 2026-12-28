@@ -307,9 +307,13 @@ void main() {
       expect(out.single.summary, 'Check in +2 on habit "Drink water"');
     });
 
-    test('plus then minus never reaches the network at all', () {
-      final QueuedOp b = checkIn('o2', 2, -1);
-      expect(coalesceDelta(<QueuedOp>[checkIn('o1', 1, 1), b], b), isEmpty);
+    test('up and then down stay two requests, because the server stops at the ends', () {
+      // At 0%, "-10 and then +10" is 10%. The sum of the two is nothing at all.
+      final QueuedOp up = checkIn('o2', 2, 1);
+      expect(coalesceDelta(<QueuedOp>[checkIn('o1', 1, -1), up], up), isNull);
+      final QueuedOp down = checkIn('o2', 2, -1);
+      expect(coalesceDelta(<QueuedOp>[checkIn('o1', 1, 1), down], down), isNull);
+      expect(coalesceDelta(<QueuedOp>[checkIn('o1', 1, -1), down], down)!.single.body!['delta'], -2);
     });
 
     test('it refuses an op that has already been on the wire', () {

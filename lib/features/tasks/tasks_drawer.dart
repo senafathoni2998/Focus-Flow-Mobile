@@ -144,7 +144,7 @@ class TasksDrawer extends ConsumerWidget {
                     onLongPress: () async {
                       final ok = await confirmDialog(context,
                           title: 'Delete saved view',
-                          message: 'Delete "\${v.name}"? Your tasks are not affected.');
+                          message: 'Delete "${v.name}"? Your tasks are not affected.');
                       if (!ok) return;
                       try {
                         await ref.read(savedFiltersControllerProvider.notifier).delete(v.id);

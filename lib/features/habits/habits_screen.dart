@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants.dart';
+import '../../core/number_input.dart';
 import '../../core/offline/queue_flusher.dart';
 import '../../core/offline/task_overlay.dart' show PendingState;
 import '../../models/habit.dart';
@@ -26,6 +27,7 @@ class HabitsScreen extends ConsumerWidget {
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const HabitEditorScreen()),
         ),
+        tooltip: 'New habit',
         child: const Icon(Icons.add),
       ),
       body: state.when(
@@ -224,7 +226,7 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
     final h = widget.habit;
     _name = TextEditingController(text: h?.name ?? '');
     _unit = TextEditingController(text: h?.unit ?? '');
-    _target = TextEditingController(text: (h?.targetAmount ?? 1).toString());
+    _target = TextEditingController(text: numberToEdit(h?.targetAmount ?? 1));
     _icon = h?.icon ?? '✅';
     _color = h?.color ?? 'primary';
     _goalType = h?.goalType ?? 'achieve';
@@ -257,6 +259,11 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
       showError(context, 'Name is required');
       return;
     }
+    final target = readNumber(_target.text);
+    if (_goalType == 'amount' && (target == null || target <= 0)) {
+      showError(context, 'Enter a positive target value');
+      return;
+    }
     // Frequency resolution: "specific days" is a daily habit with a weekday list.
     final body = <String, dynamic>{
       'name': name,
@@ -266,8 +273,9 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
       'frequencyType': _frequencyType == 'weekly' ? 'weekly' : 'daily',
       'weekdays': _frequencyType == 'specific' ? _weekdays.toList() : <int>[],
       'weeklyTarget': _frequencyType == 'weekly' ? _weeklyTarget : 1,
-      if (_goalType == 'amount') 'targetAmount': double.tryParse(_target.text.trim()) ?? 1,
-      if (_goalType == 'amount' && _unit.text.trim().isNotEmpty) 'unit': _unit.text.trim(),
+      if (_goalType == 'amount') 'targetAmount': target,
+      // Also when it is empty. Left out, it would stay what it was.
+      if (_goalType == 'amount') 'unit': _unit.text.trim(),
     };
     if (_frequencyType == 'specific' && _weekdays.isEmpty) {
       showError(context, 'Pick at least one weekday');

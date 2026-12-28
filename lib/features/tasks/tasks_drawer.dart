@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/offline/queue_flusher.dart';
+import '../../core/offline/queue_op.dart';
 
 import '../../core/constants.dart';
 import '../../core/horizons.dart';
@@ -20,7 +21,9 @@ class TasksDrawer extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
-    final filter = ref.watch(taskFilterProvider);
+    // By the id that the list has now, which is what a saved view has to name.
+    final filter =
+        ref.watch(taskFilterProvider).copyWith(listId: ref.watch(selectedListIdProvider));
     final counts = ref.watch(horizonCountsProvider);
     final lists = ref.watch(allListsProvider);
     final tags = ref.watch(tagsControllerProvider).valueOrNull ?? const [];
@@ -144,7 +147,7 @@ class TasksDrawer extends ConsumerWidget {
                     onLongPress: () async {
                       final ok = await confirmDialog(context,
                           title: 'Delete saved view',
-                          message: 'Delete "\${v.name}"? Your tasks are not affected.');
+                          message: 'Delete "${v.name}"? Your tasks are not affected.');
                       if (!ok) return;
                       try {
                         await ref.read(savedFiltersControllerProvider.notifier).delete(v.id);
@@ -266,6 +269,10 @@ class _Badge extends StatelessWidget {
 /// being flattened into a generic failure — "you already have a view called
 /// Today" is actionable, "could not save" is not.
 Future<void> _saveCurrentView(BuildContext context, WidgetRef ref, TaskFilter filter) async {
+  if (isLocalId(filter.listId ?? '')) {
+    showError(context, 'This list has not been sent yet, so a view of it cannot be saved.');
+    return;
+  }
   final controller = TextEditingController();
   final name = await showDialog<String>(
     context: context,
@@ -287,7 +294,6 @@ Future<void> _saveCurrentView(BuildContext context, WidgetRef ref, TaskFilter fi
       ],
     ),
   );
-  controller.dispose();
   if (name == null || name.isEmpty) return;
 
   try {

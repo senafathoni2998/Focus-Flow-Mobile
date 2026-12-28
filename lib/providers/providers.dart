@@ -17,7 +17,7 @@ import '../data/sync_repository.dart';
 import '../data/tag_repository.dart';
 import '../data/task_repository.dart';
 import 'auth_provider.dart';
-import 'write_queue_provider.dart';
+import 'server_pull.dart';
 
 /// Secure on-device storage for tokens + the base-URL override.
 final tokenStorageProvider = Provider<TokenStorage>((ref) => TokenStorage());
@@ -35,9 +35,9 @@ final responseCacheProvider = Provider<ResponseCache>((ref) => ResponseCache());
 /// old" is never a silent state.
 final servingCacheProvider = StateProvider<bool>((ref) => false);
 
-// The variable type is written out because `onNetworkOk` reads the flusher,
-// which reads this provider — a cycle for Dart's TYPE INFERENCE, though not at
-// runtime: the read happens inside the callback, long after both are built.
+// The variable type is written out because the callbacks below read providers that
+// read this one — a cycle for Dart's TYPE INFERENCE, though not at runtime: they
+// run long after both are built.
 final Provider<ApiClient> apiClientProvider = Provider<ApiClient>((ref) {
   final storage = ref.watch(tokenStorageProvider);
   final base = ref.watch(apiBaseProvider);
@@ -48,12 +48,10 @@ final Provider<ApiClient> apiClientProvider = Provider<ApiClient>((ref) {
     cache: ref.watch(responseCacheProvider),
     onServingCache: (serving) {
       final notifier = ref.read(servingCacheProvider.notifier);
-      if (notifier.state != serving) notifier.state = serving;
+      if (notifier.state == serving) return;
+      notifier.state = serving;
+      if (!serving) ref.read(serverPullProvider).serverIsBack();
     },
-    // Any 2xx from any verb means there is a network again. Read lazily inside
-    // the callback, not captured: the flusher depends on this client, so
-    // resolving it here would be a provider cycle.
-    onNetworkOk: () => ref.read(queueFlusherProvider).kick(),
   );
 });
 

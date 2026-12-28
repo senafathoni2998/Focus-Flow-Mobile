@@ -5,9 +5,12 @@ import '../../core/constants.dart';
 import '../../core/date_format.dart';
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
+import '../../providers/lists_provider.dart';
 import '../../providers/tags_provider.dart';
 import '../../core/offline/queue_flusher.dart';
+import '../../core/offline/queue_op.dart';
 import '../../providers/tasks_provider.dart';
+import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
 
 /// Create or edit a task. Passing [task] switches to edit mode (adds the subtasks
@@ -35,6 +38,8 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   late final TextEditingController _title;
   late final TextEditingController _desc;
   final _tagInput = TextEditingController();
+  // Here and not in the section itself, which is gone while it is scrolled away.
+  final _stepInput = TextEditingController();
 
   String _priority = 'medium';
   DateTime? _dueDate;
@@ -60,6 +65,9 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     _recurrence = t?.recurrence?.freq;
     _tags.addAll((t?.tags ?? []).map((e) => e.name));
     _reminders.addAll((t?.reminders ?? []).map((e) => e.triggerAt));
+    final queue = ref.read(queueFlusherProvider);
+    final account = queue.account;
+    _stillMine = () => queue.account == account;
   }
 
   @override
@@ -67,6 +75,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     _title.dispose();
     _desc.dispose();
     _tagInput.dispose();
+    _stepInput.dispose();
     super.dispose();
   }
 
@@ -96,11 +105,79 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     setState(() => _reminders.add(dt));
   }
 
-  void _addTag(String raw) {
+  /// False if [raw] is too long for a tag. The server refuses it as well, but without
+  /// a signal it would only get to say so once this form is long closed.
+  bool _addTag(String raw) {
     final name = raw.trim();
-    if (name.isEmpty) return;
-    if (!_tags.contains(name)) setState(() => _tags.add(name));
-    _tagInput.clear();
+    if (name.length > 50) {
+      showError(context, 'A tag can have at most 50 characters.');
+      return false;
+    }
+    if (name.isNotEmpty) {
+      if (!_tags.contains(name)) setState(() => _tags.add(name));
+      _tagInput.clear();
+    }
+    return true;
+  }
+
+  /// What a list or goal chosen here is called by now: one that was made without a
+  /// signal gets another id once it has been sent.
+  String? _current(String? id) => ref.read(queueIdMapProvider)[id] ?? id;
+
+  /// The lists that were there while this form was open.
+  final Set<String> _listsSeen = {};
+
+  /// Where a task of the list [id] goes. A list that is gone shows as Inbox, so that
+  /// is where. So does one that this phone has not heard of yet, but a task that is in
+  /// it already stays there.
+  String? _listFor(String? id) {
+    final current = _current(id);
+    if (current == null || ref.read(allListsProvider).any((l) => l.id == current)) return current;
+    final gone = isLocalId(current) ||
+        ref.read(listsControllerProvider).hasValue && (!_isEdit || _listsSeen.contains(current));
+    return gone ? null : current;
+  }
+
+  /// The last step that is on its way, and whether it and those before it were added.
+  (String, Future<bool>)? _adding;
+
+  /// Add the step that was typed, if there is one. Says whether none is left to add.
+  Future<bool> _addStep(String? listId) {
+    final title = _stepInput.text.trim();
+    final (String? onItsWay, Future<bool> before) = _adding ?? (null, Future.value(true));
+    // What is on its way can still be read in the box.
+    if (title.isEmpty || title == onItsWay) return before;
+    final added = _sendStep(title, listId, before);
+    _adding = (title, added);
+    return added;
+  }
+
+  /// Whether who opened this form is still signed in. It can be left, and saved all
+  /// the same, while a step is on its way.
+  late final bool Function() _stillMine;
+
+  Future<bool> _sendStep(String title, String? listId, Future<bool> before) async {
+    final tasks = ref.read(tasksControllerProvider.notifier); // this form may be gone by then
+    final othersAdded = await before;
+    if (!_stillMine()) return false;
+    try {
+      final outcome = await tasks.create({
+        'title': title,
+        'parentTaskId': widget.task!.id,
+        if (listId != null) 'listId': listId,
+      });
+      if (mounted) {
+        if (outcome == SubmitOutcome.deferred) showOfflineSaved(context);
+        if (_stepInput.text.trim() == title) _stepInput.clear(); // or it is the next one
+      }
+      return othersAdded;
+    } catch (e) {
+      // By name, because the box may hold the next one already.
+      if (mounted) showError(context, '"$title" was not added. $e');
+      return false;
+    } finally {
+      if (_adding?.$1 == title) _adding = null;
+    }
   }
 
   Future<void> _save() async {
@@ -111,31 +188,39 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     }
     // A tag typed but not confirmed with the plus button is still on the screen,
     // so it is part of what is being saved.
-    _addTag(_tagInput.text);
+    if (!_addTag(_tagInput.text)) return;
+    final String? listId = _listFor(_listId);
+    final String? goalId = _current(_goalId);
     setState(() => _saving = true);
     final ctrl = ref.read(tasksControllerProvider.notifier);
     try {
       final SubmitOutcome outcome;
       if (_isEdit) {
+        // So is a step. It goes first: once the task is saved this form is closed,
+        // and nobody would read that the step was refused.
+        do {
+          if (!await _addStep(listId) && mounted) return;
+        } while (mounted && _stepInput.text.trim().isNotEmpty); // typed meanwhile
+        if (!_stillMine()) return;
         outcome = await ctrl.update(widget.task!.id, {
           'title': title,
           'description': _desc.text.trim().isEmpty ? null : _desc.text.trim(),
           'priority': _priority,
           'dueDate': _dueDate != null ? Dates.ymd(_dueDate!) : '',
-          'listId': _listId,
-          'goalId': _goalId,
+          'listId': listId,
+          'goalId': goalId,
           'tags': _tags,
           'reminders': _reminders.map(Dates.utcIso).toList(),
           'recurrence': _recurrence,
-        });
+        }, basedOn: widget.task!.updatedAt);
       } else {
         outcome = await ctrl.create({
           'title': title,
           if (_desc.text.trim().isNotEmpty) 'description': _desc.text.trim(),
           'priority': _priority,
           if (_dueDate != null) 'dueDate': Dates.ymd(_dueDate!),
-          if (_listId != null) 'listId': _listId,
-          if (_goalId != null) 'goalId': _goalId,
+          if (listId != null) 'listId': listId,
+          if (goalId != null) 'goalId': goalId,
           if (_tags.isNotEmpty) 'tags': _tags,
           if (_reminders.isNotEmpty) 'reminders': _reminders.map(Dates.utcIso).toList(),
           if (_recurrence != null) 'recurrence': _recurrence,
@@ -172,7 +257,10 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   @override
   Widget build(BuildContext context) {
     final lists = ref.watch(allListsProvider);
+    _listsSeen.addAll(lists.map((l) => l.id));
     final goals = ref.watch(allGoalsProvider);
+    ref.watch(queueIdMapProvider); // for _current
+    final goalId = _current(_goalId);
     final knownTags = ref.watch(tagsControllerProvider).valueOrNull ?? const [];
     final suggestions = knownTags.where((t) => !_tags.contains(t.name)).take(8).toList();
 
@@ -252,7 +340,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             // Guard against a stale/deleted list id (e.g. the list was removed, or
             // `lists` hasn't loaded yet): DropdownButton asserts the value matches
             // exactly one item, so fall back to Inbox (null) when it's absent.
-            initialValue: lists.any((l) => l.id == _listId) ? _listId : null,
+            initialValue: lists.any((l) => l.id == _current(_listId)) ? _current(_listId) : null,
             decoration: const InputDecoration(),
             items: [
               const DropdownMenuItem(value: null, child: Text('Inbox')),
@@ -266,7 +354,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             // Guard against a goal id that's absent from the active-goals list
             // (e.g. the linked goal was archived), which would trip the dropdown's
             // single-matching-item assertion. Fall back to "None".
-            initialValue: goals.any((g) => g.id == _goalId) ? _goalId : null,
+            initialValue: goals.any((g) => g.id == goalId) ? goalId : null,
             decoration: const InputDecoration(),
             items: [
               const DropdownMenuItem(value: null, child: Text('None')),
@@ -325,7 +413,11 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           ),
           if (_isEdit) ...[
             const SizedBox(height: 24),
-            _SubtasksSection(parent: widget.task!),
+            _SubtasksSection(
+              parent: widget.task!,
+              input: _stepInput,
+              onAdd: () => _addStep(_listFor(widget.task!.listId)),
+            ),
           ],
         ],
       ),
@@ -349,59 +441,23 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
 }
 
 /// Subtask checklist shown inside the editor (edit mode only).
-class _SubtasksSection extends ConsumerStatefulWidget {
-  const _SubtasksSection({required this.parent});
+class _SubtasksSection extends ConsumerWidget {
+  const _SubtasksSection({required this.parent, required this.input, required this.onAdd});
   final Task parent;
+  final TextEditingController input;
+  final VoidCallback onAdd;
 
   @override
-  ConsumerState<_SubtasksSection> createState() => _SubtasksSectionState();
-}
-
-class _SubtasksSectionState extends ConsumerState<_SubtasksSection> {
-  final _input = TextEditingController();
-  bool _busy = false;
-
-  @override
-  void dispose() {
-    _input.dispose();
-    super.dispose();
-  }
-
-  Future<void> _add() async {
-    final title = _input.text.trim();
-    if (title.isEmpty) return;
-    setState(() => _busy = true);
-    try {
-      final outcome = await ref.read(tasksControllerProvider.notifier).create({
-        'title': title,
-        'parentTaskId': widget.parent.id,
-        if (widget.parent.listId != null) 'listId': widget.parent.listId,
-      });
-      if (outcome == SubmitOutcome.deferred && mounted) showOfflineSaved(context);
-      _input.clear();
-    } catch (e) {
-      if (mounted) showError(context, e);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _toggle(Task sub) async {
-    final ctrl = ref.read(tasksControllerProvider.notifier);
-    try {
-      if (sub.isCompleted) {
-        await ctrl.update(sub.id, {'status': 'todo'});
-      } else {
-        await ctrl.complete(sub.id);
+  Widget build(BuildContext context, WidgetRef ref) {
+    Future<void> change(Future<void> Function(TasksController tasks) how) async {
+      try {
+        await how(ref.read(tasksControllerProvider.notifier));
+      } catch (e) {
+        if (context.mounted) showError(context, e);
       }
-    } catch (e) {
-      if (mounted) showError(context, e);
     }
-  }
 
-  @override
-  Widget build(BuildContext context) {
-    final subs = ref.watch(subtasksByParentProvider)[widget.parent.id] ?? const [];
+    final subs = ref.watch(subtasksByParentProvider)[parent.id] ?? const [];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -413,7 +469,8 @@ class _SubtasksSectionState extends ConsumerState<_SubtasksSection> {
               leading: IconButton(
                 icon: Icon(s.isCompleted ? Icons.check_circle : Icons.radio_button_unchecked),
                 color: s.isCompleted ? Theme.of(context).colorScheme.primary : null,
-                onPressed: () => _toggle(s),
+                onPressed: () => change((tasks) =>
+                    s.isCompleted ? tasks.update(s.id, {'status': 'todo'}) : tasks.complete(s.id)),
               ),
               title: Text(
                 s.title,
@@ -423,19 +480,19 @@ class _SubtasksSectionState extends ConsumerState<_SubtasksSection> {
               ),
               trailing: IconButton(
                 icon: const Icon(Icons.clear, size: 18),
-                onPressed: () => ref.read(tasksControllerProvider.notifier).delete(s.id),
+                onPressed: () => change((tasks) => tasks.delete(s.id)),
               ),
             )),
         Row(
           children: [
             Expanded(
               child: TextField(
-                controller: _input,
+                controller: input,
                 decoration: const InputDecoration(hintText: 'Add a subtask', isDense: true),
-                onSubmitted: (_) => _add(),
+                onSubmitted: (_) => onAdd(),
               ),
             ),
-            IconButton(onPressed: _busy ? null : _add, icon: const Icon(Icons.add)),
+            IconButton(onPressed: onAdd, icon: const Icon(Icons.add)),
           ],
         ),
       ],

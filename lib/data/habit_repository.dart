@@ -11,6 +11,11 @@ class HabitRepository {
     return asMapList(asMap(data)['habits']).map(Habit.fromJson).toList();
   }
 
+  /// Replace what [list] falls back to when there is no signal.
+  Future<void> saveCopy(List<Habit> rows) => _api.saveCopy('/habits', <String, dynamic>{
+        'habits': rows.map((Habit h) => h.toJson()).toList(),
+      });
+
   /// Archived habits, for the "show archived" view. Mirrors GoalRepository.archived().
   Future<List<Habit>> archived() async {
     final data = await _api.getJson('/habits/archived');

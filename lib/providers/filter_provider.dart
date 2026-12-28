@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants.dart';
+import '../core/date_format.dart';
 import '../core/horizons.dart';
 import '../models/task.dart';
 import '../core/offline/goal_overlay.dart';
@@ -14,6 +15,7 @@ import 'goals_provider.dart';
 import 'habits_provider.dart';
 import 'lists_provider.dart';
 import 'tasks_provider.dart';
+import 'today_provider.dart';
 import 'write_queue_provider.dart';
 
 /// The current task-workspace selection: which smart list / list / tag, plus
@@ -24,7 +26,7 @@ class TaskFilter {
     this.listId, // null = all lists; 'inbox' = Inbox; else a list id
     this.tagId,
     this.search = '',
-    this.sort = 'default',
+    this.sort = 'manual',
     this.showCompleted = false,
   });
 
@@ -118,19 +120,23 @@ final allGoalsProvider = Provider<List<Goal>>((ref) {
 /// Server truth for habits with pending writes folded on top. Every habit reader
 /// watches this, never `habitsControllerProvider` directly.
 final allHabitsProvider = Provider<List<Habit>>((ref) {
-  final server = ref.watch(habitsControllerProvider).valueOrNull ?? const <Habit>[];
+  final today = ref.watch(todayProvider);
+  final server = <Habit>[
+    for (final Habit h in ref.watch(habitsControllerProvider).valueOrNull ?? const <Habit>[])
+      h.on(Dates.ymd(today)),
+  ];
   final pending = ref.watch(pendingOpsProvider);
   final dead = ref.watch(deadOpsProvider);
   final idMap = ref.watch(queueIdMapProvider);
   if (pending.isEmpty && dead.isEmpty) return server;
-  return applyHabitQueue(server, [...pending, ...dead], idMap);
+  return applyHabitQueue(server, [...pending, ...dead], idMap, now: today);
 });
 
 /// The filtered + sorted top-level tasks for the current selection.
 final visibleTasksProvider = Provider<List<Task>>((ref) {
   final all = ref.watch(allTasksProvider);
   final f = ref.watch(taskFilterProvider);
-  final now = DateTime.now();
+  final now = ref.watch(todayProvider);
 
   var list = all.where((t) => t.parentTaskId == null).toList();
 
@@ -161,7 +167,7 @@ final visibleTasksProvider = Provider<List<Task>>((ref) {
   }
 
   switch (f.sort) {
-    case 'dueDate':
+    case 'due':
       list.sort((a, b) => _cmpNullableDate(a.dueDate, b.dueDate));
       break;
     case 'priority':
@@ -169,10 +175,6 @@ final visibleTasksProvider = Provider<List<Task>>((ref) {
       break;
     case 'title':
       list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
-      break;
-    case 'created':
-      // No createdAt on the client model; fall back to the server order.
-      list.sort((a, b) => (a.order ?? 0).compareTo(b.order ?? 0));
       break;
     default:
       list.sort((a, b) => (a.order ?? 0).compareTo(b.order ?? 0));
@@ -195,7 +197,7 @@ final subtasksByParentProvider = Provider<Map<String, List<Task>>>((ref) {
 /// Open-task counts per smart-list horizon, for the drawer badges.
 final horizonCountsProvider = Provider<Map<String, int>>((ref) {
   final all = ref.watch(allTasksProvider);
-  final now = DateTime.now();
+  final now = ref.watch(todayProvider);
   final open = all.where((t) => t.parentTaskId == null && !t.isTerminal).toList();
   final counts = <String, int>{};
   for (final h in kHorizons) {

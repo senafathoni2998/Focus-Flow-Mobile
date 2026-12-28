@@ -2,8 +2,10 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../models/task.dart';
+import 'date_format.dart';
 
 /// What the home-screen widget shows.
 ///
@@ -12,7 +14,7 @@ import '../models/task.dart';
 /// three titles — not a task list the widget would have to page through.
 @immutable
 class WidgetSnapshot {
-  const WidgetSnapshot({required this.count, required this.titles, required this.updatedLabel});
+  const WidgetSnapshot({required this.count, required this.titles, required this.takenAt});
 
   /// How many open tasks are due today or already overdue.
   final int count;
@@ -20,26 +22,25 @@ class WidgetSnapshot {
   /// The first few of them, for the body.
   final List<String> titles;
 
+  final DateTime takenAt;
+
   /// When this snapshot was taken. Shown verbatim, because the widget is only
   /// ever as fresh as the last time the app had the data — implying it is live
   /// would be a lie the user cannot check.
-  final String updatedLabel;
+  String get updatedLabel => 'Updated ${DateFormat('MMM d, HH:mm').format(takenAt)}';
+
+  /// Whether [other] says the same about the same day.
+  bool sameAs(WidgetSnapshot? other) =>
+      other != null &&
+      other.count == count &&
+      listEquals(other.titles, titles) &&
+      Dates.daysBetween(other.takenAt, takenAt) == 0;
 
   String toJson() => jsonEncode({
         'count': count,
         'titles': titles,
         'updatedLabel': updatedLabel,
       });
-
-  @override
-  bool operator ==(Object other) =>
-      other is WidgetSnapshot &&
-      other.count == count &&
-      other.updatedLabel == updatedLabel &&
-      listEquals(other.titles, titles);
-
-  @override
-  int get hashCode => Object.hash(count, updatedLabel, Object.hashAll(titles));
 }
 
 /// Maximum titles the layout has room for.
@@ -64,13 +65,10 @@ WidgetSnapshot buildWidgetSnapshot(List<Task> tasks, DateTime now) {
     // Overdue first, then by due date — the same ordering the Today list uses.
     ..sort((a, b) => a.dueDate!.compareTo(b.dueDate!));
 
-  final hh = now.hour.toString().padLeft(2, '0');
-  final mm = now.minute.toString().padLeft(2, '0');
-
   return WidgetSnapshot(
     count: due.length,
     titles: due.take(kWidgetTitleSlots).map((t) => t.title).toList(),
-    updatedLabel: 'Updated $hh:$mm',
+    takenAt: now,
   );
 }
 
@@ -82,20 +80,22 @@ class HomeWidgetService {
   final MethodChannel _channel;
   WidgetSnapshot? _last;
 
-  /// Send [snapshot] unless it is identical to the last one.
+  /// Whether [_last] was sent, or only stands for not knowing what is there.
+  bool _sent = false;
+
+  /// Send [snapshot] unless it is identical to the last one. Without one the
+  /// widget asks to open the app, as it does before the first.
   ///
   /// Every task refresh would otherwise wake the launcher to redraw the same
-  /// pixels; the timestamp is excluded from the comparison so a redraw only
-  /// happens when the CONTENT changed.
-  Future<void> push(WidgetSnapshot snapshot) async {
-    final unchanged = _last != null &&
-        _last!.count == snapshot.count &&
-        listEquals(_last!.titles, snapshot.titles);
-    if (unchanged) return;
+  /// pixels; the time is excluded from the comparison so a redraw only happens
+  /// when the CONTENT changed, or the day.
+  Future<void> push(WidgetSnapshot? snapshot) async {
+    if (_sent && (snapshot == null ? _last == null : snapshot.sameAs(_last))) return;
     _last = snapshot;
+    _sent = true;
 
     try {
-      await _channel.invokeMethod<void>('updateWidget', snapshot.toJson());
+      await _channel.invokeMethod<void>('updateWidget', snapshot?.toJson());
     } on MissingPluginException {
       // No host side (tests, another platform) — the widget is an extra, not a
       // dependency of the app working.

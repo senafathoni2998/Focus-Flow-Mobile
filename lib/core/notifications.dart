@@ -70,6 +70,16 @@ class NotificationService {
       debugPrint('[notifications] show failed: $e');
     }
   }
+
+  /// Take back what is still in the shade, for it names the tasks of whoever
+  /// has just signed out.
+  Future<void> clear() async {
+    try {
+      await _plugin.cancelAll();
+    } catch (e) {
+      debugPrint('[notifications] clear failed: $e');
+    }
+  }
 }
 
 /// Stable, non-colliding notification id derived from the reminder id.

@@ -12,6 +12,11 @@ class GoalRepository {
     return asMapList(asMap(data)['goals']).map(Goal.fromJson).toList();
   }
 
+  /// Replace what [list] falls back to when there is no signal.
+  Future<void> saveCopy(List<Goal> rows) => _api.saveCopy('/goals', <String, dynamic>{
+        'goals': rows.map((Goal g) => g.toJson()).toList(),
+      });
+
   Future<List<Goal>> archived() async {
     final data = await _api.getJson('/goals/archived');
     return asMapList(asMap(data)['goals']).map(Goal.fromJson).toList();

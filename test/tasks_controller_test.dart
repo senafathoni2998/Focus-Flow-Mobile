@@ -2,13 +2,10 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:focusflow_mobile/core/offline/queue_flusher.dart';
-import 'package:focusflow_mobile/core/offline/queue_op.dart';
 import 'package:focusflow_mobile/data/task_repository.dart';
 import 'package:focusflow_mobile/models/task.dart';
 import 'package:focusflow_mobile/providers/providers.dart';
 import 'package:focusflow_mobile/providers/tasks_provider.dart';
-import 'package:focusflow_mobile/providers/write_queue_provider.dart';
 
 /// What the task list holds when writes land around the request that loads it.
 ///
@@ -44,14 +41,7 @@ class _SlowRepository implements TaskRepository {
   }
 
   @override
-  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
-}
-
-/// A queue whose every write reaches the server at once.
-class _OnlineQueue implements QueueFlusher {
-  @override
-  Future<({SubmitOutcome outcome, Map<String, dynamic>? response})> submit(QueuedOp op) async =>
-      (outcome: SubmitOutcome.sent, response: null);
+  Future<void> saveCopy(List<Task> rows) async {}
 
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
@@ -66,7 +56,6 @@ void main() {
     server = _SlowRepository();
     container = ProviderContainer(overrides: <Override>[
       taskRepositoryProvider.overrideWithValue(server),
-      queueFlusherProvider.overrideWithValue(_OnlineQueue()),
     ]);
     addTearDown(container.dispose);
     tasks = container.read(tasksControllerProvider.notifier);
@@ -140,7 +129,7 @@ void main() {
 
   test('a delete confirmed while the list is being retried does not empty it', () async {
     unawaited(tasks.load()); // the Retry button
-    await tasks.delete('t1');
+    unawaited(tasks.drop('t1')); // what the queue does once it is sent
     // Read before the delete reached the server.
     await server.answer(<Map<String, dynamic>>[_row('t1', 'Buy milk'), _row('t2', 'Call the bank')]);
 

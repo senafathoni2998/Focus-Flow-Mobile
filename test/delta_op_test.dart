@@ -67,8 +67,6 @@ Goal goal(String id, {String type = 'manual', int manual = 40, double current = 
       'progress': <String, dynamic>{
         'percent': type == 'manual' ? manual : 0,
         'isAchieved': false,
-        'daysRemaining': 5,
-        'isOverdue': false,
       },
     });
 
@@ -191,8 +189,6 @@ void main() {
       expect(out.single.currentValue, 10);
       expect(out.single.progress.percent, 100);
       expect(out.single.progress.isAchieved, isTrue);
-      // Defined as `daysRemaining < 0 && !isAchieved`, so finishing clears it.
-      expect(out.single.progress.isOverdue, isFalse);
     });
 
     test('a tasks-derived goal does not move, because the server returns early', () {
@@ -248,7 +244,7 @@ void main() {
             'progressType': 'manual',
             'manualProgress': 10,
             'status': 'active',
-            'progress': <String, dynamic>{'percent': 99, 'daysRemaining': 5},
+            'progress': <String, dynamic>{'percent': 99},
           });
 
       final List<Goal> out = applyGoalQueue(
@@ -261,7 +257,6 @@ void main() {
       );
       expect(out.firstWhere((Goal g) => g.id == 'touched').progress.percent, 20);
       expect(out.firstWhere((Goal g) => g.id == 'untouched').progress.percent, 99);
-      expect(out.firstWhere((Goal g) => g.id == 'untouched').progress.daysRemaining, 5);
     });
 
     test('goalPercentOf matches goalStats.ts at every branch', () {
@@ -312,9 +307,13 @@ void main() {
       expect(out.single.summary, 'Check in +2 on habit "Drink water"');
     });
 
-    test('plus then minus never reaches the network at all', () {
-      final QueuedOp b = checkIn('o2', 2, -1);
-      expect(coalesceDelta(<QueuedOp>[checkIn('o1', 1, 1), b], b), isEmpty);
+    test('up and then down stay two requests, because the server stops at the ends', () {
+      // At 0%, "-10 and then +10" is 10%. The sum of the two is nothing at all.
+      final QueuedOp up = checkIn('o2', 2, 1);
+      expect(coalesceDelta(<QueuedOp>[checkIn('o1', 1, -1), up], up), isNull);
+      final QueuedOp down = checkIn('o2', 2, -1);
+      expect(coalesceDelta(<QueuedOp>[checkIn('o1', 1, 1), down], down), isNull);
+      expect(coalesceDelta(<QueuedOp>[checkIn('o1', 1, -1), down], down)!.single.body!['delta'], -2);
     });
 
     test('it refuses an op that has already been on the wire', () {

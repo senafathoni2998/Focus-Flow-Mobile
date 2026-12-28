@@ -1,55 +1,54 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/api_exception.dart';
 import '../data/saved_filter_repository.dart';
 import '../models/saved_filter.dart';
 import 'providers.dart';
+import 'server_list_controller.dart';
 
-class SavedFiltersController extends StateNotifier<AsyncValue<List<SavedFilter>>> {
-  SavedFiltersController(this._ref) : super(const AsyncValue.loading()) {
-    load();
-  }
+/// The saved views the server knows.
+class SavedFiltersController extends ServerListController<SavedFilter> {
+  SavedFiltersController(super.ref);
 
-  final Ref _ref;
-  SavedFilterRepository get _repo => _ref.read(savedFilterRepositoryProvider);
-  List<SavedFilter> get _current => state.valueOrNull ?? const [];
+  SavedFilterRepository get _repo => ref.read(savedFilterRepositoryProvider);
 
-  Future<void> load() async {
-    state = const AsyncValue.loading();
-    await refresh();
-  }
-
-  Future<void> refresh() async {
-    try {
-      state = AsyncValue.data(await _repo.list());
-    } catch (e, st) {
-      // Preserve the cached list alongside the error, like every other
-      // controller — a failed refresh must not look like "you have none".
-      state = state.hasValue
-          ? AsyncValue<List<SavedFilter>>.error(e, st).copyWithPrevious(state)
-          : AsyncValue.error(e, st);
-    }
-  }
+  @override
+  Future<List<SavedFilter>> fetch() => _repo.list();
+  @override
+  Future<void> saveCopy(List<SavedFilter> rows) => _repo.saveCopy(rows);
+  @override
+  SavedFilter parse(Map<String, dynamic> row) => SavedFilter.fromJson(row);
+  @override
+  String idOf(SavedFilter row) => row.id;
 
   /// Rethrows so the caller can surface a duplicate-name 409 rather than it
   /// disappearing into the state.
   Future<SavedFilter> create({required String name, required String query}) async {
     final created = await _repo.create(name: name, query: query);
-    if (state.hasValue) state = AsyncValue.data([..._current, created]);
+    upsertFromServer(created.toJson());
     return created;
   }
 
   Future<void> delete(String id) async {
-    final removed = _current.where((f) => f.id == id).toList();
-    state = AsyncValue.data(_current.where((f) => f.id != id).toList());
+    final removed = held.where((f) => f.id == id).toList();
+    unawaited(drop(id));
     try {
       await _repo.delete(id);
-    } catch (e) {
-      // Re-insert only what was removed, so a mutation that landed meanwhile
-      // is not discarded along with the rollback.
-      final ids = {for (final f in _current) f.id};
-      state = AsyncValue.data([..._current, ...removed.where((f) => !ids.contains(f.id))]);
-      rethrow;
+    } on ApiException catch (e) {
+      if (e.statusCode != 404) {
+        // Re-insert only what was removed, so a change that landed meanwhile is
+        // not discarded along with the rollback.
+        unawaited(fold((rows) {
+          if (!rows.any((f) => f.id == id)) rows.addAll(removed);
+        }));
+        rethrow;
+      }
+      // Already deleted somewhere else, which is what was asked for.
     }
+    // Again: a list asked for before the server knew may have brought it back.
+    unawaited(drop(id));
   }
 }
 

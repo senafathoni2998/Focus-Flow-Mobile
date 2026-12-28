@@ -40,7 +40,6 @@ Goal goal(String id, {String title = 'Read 12 books', int percent = 40, String s
       'progress': <String, dynamic>{
         'percent': percent,
         'isAchieved': false,
-        'isOverdue': false,
       },
     });
 
@@ -69,6 +68,19 @@ void main() {
   });
 
   group('applyGoalQueue', () {
+    test('a date picked without a signal is the date that was picked', () {
+      final QueuedOp pick = op(
+        id: 'o1',
+        seq: 1,
+        kind: OpKind.updateGoal,
+        target: 'g1',
+        body: <String, dynamic>{'targetDate': '2026-12-28'},
+      );
+      final List<Goal> out =
+          applyGoalQueue(<Goal>[goal('g1')], <QueuedOp>[pick], const <String, String>{});
+      expect(out.single.targetDate, DateTime(2026, 12, 28));
+    });
+
     test('a queued create appears under its local id, honestly at 0%', () {
       final List<Goal> out = applyGoalQueue(
         <Goal>[goal('srv1')],

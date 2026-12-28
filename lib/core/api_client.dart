@@ -25,7 +25,6 @@ class ApiClient {
     this.onSessionExpired,
     this.cache,
     this.onServingCache,
-    this.onNetworkOk,
   }) {
     final options = BaseOptions(
       baseUrl: apiBase,
@@ -73,7 +72,10 @@ class ApiClient {
     _dio.interceptors.add(
       QueuedInterceptorsWrapper(
         onRequest: (options, handler) async {
+          // The server is in UTC, and "today" is a question about the day here.
+          options.headers['X-UTC-Offset'] = DateTime.now().timeZoneOffset.inMinutes;
           final skipAuth = options.extra['skipAuth'] == true;
+          options.extra['account'] = _account;
           if (!skipAuth) {
             final token = await storage.getAccessToken();
             if (token != null && token.isNotEmpty) {
@@ -87,8 +89,11 @@ class ApiClient {
           final req = e.requestOptions;
           final isAuthCall = req.extra['skipAuth'] == true;
           final alreadyRetried = req.extra['retried'] == true;
+          // Somebody else may have signed in since. Their token is not for this
+          // request, and that it was refused says nothing about their session.
+          bool sameAccount() => req.extra['account'] == _account;
 
-          if (status == 401 && !isAuthCall && !alreadyRetried) {
+          if (status == 401 && !isAuthCall && !alreadyRetried && sameAccount()) {
             // If a concurrent request already refreshed the token, just retry with
             // the current one instead of refreshing again (avoids a stampede).
             final current = await storage.getAccessToken();
@@ -98,6 +103,7 @@ class ApiClient {
               return _retryWith(req, current, handler);
             }
             final result = await _tryRefresh();
+            if (!sameAccount()) return handler.next(e);
             if (result == _RefreshOutcome.refreshed) {
               return _retryWith(req, await storage.getAccessToken(), handler);
             } else if (result == _RefreshOutcome.authFailed) {
@@ -119,6 +125,9 @@ class ApiClient {
   /// replayed if the network later fails.
   final ResponseCache? cache;
 
+  /// Who is signed in, by whose copies are in use.
+  String? get _account => cache?.scope;
+
   /// Told true when a response came from disk instead of the server, and false
   /// as soon as a live one succeeds — so the UI can say which it is showing.
   final void Function(bool servingCache)? onServingCache;
@@ -130,7 +139,10 @@ class ApiClient {
   /// drain. That is why no connectivity package is needed — link state would
   /// report "connected" behind a captive portal or against a LAN backend that
   /// is down, which is exactly the case this app hits.
-  final void Function()? onNetworkOk;
+  ///
+  /// Set by the queue rather than passed in: the queue is built on this client,
+  /// so a client that went looking for the queue would be going in a circle.
+  void Function()? onNetworkOk;
 
   late final Dio _dio;
   late final Dio _bare;
@@ -179,6 +191,9 @@ class ApiClient {
       final access = data['accessToken'] as String?;
       final newRefresh = data['refreshToken'] as String?;
       if (access == null || newRefresh == null) return _RefreshOutcome.authFailed;
+      // Signed out meanwhile. This would sign them in again, in the place of
+      // whoever has signed in since.
+      if (await storage.getRefreshToken() != refresh) return _RefreshOutcome.networkError;
       await storage.saveTokens(access: access, refresh: newRefresh);
       return _RefreshOutcome.refreshed;
     } on DioException catch (err) {
@@ -225,21 +240,31 @@ class ApiClient {
     return '$path?${parts.join('&')}';
   }
 
-  Future<dynamic> getJson(String path, {Map<String, dynamic>? query}) async {
+  /// Pass [keepCopy] false for an answer that is no use later: it is neither
+  /// stored nor, without a signal, looked for on disk.
+  Future<dynamic> getJson(
+    String path, {
+    Map<String, dynamic>? query,
+    bool keepCopy = true,
+  }) async {
     final key = _cacheKey(path, query);
+    final askedBy = cache?.scope;
     try {
       final r = await _dio.get<dynamic>(path, queryParameters: query);
       final data = _requireJson(r.data, r.statusCode);
-      // Only successful, well-formed responses are worth keeping.
-      unawaited(cache?.write(key, data) ?? Future.value());
-      onServingCache?.call(false);
+      if (keepCopy) {
+        // Only successful, well-formed responses are worth keeping, and only for
+        // whoever asked: somebody else may have signed in since.
+        if (cache?.scope == askedBy) unawaited(saveCopy(key, data));
+        onServingCache?.call(false);
+      }
       onNetworkOk?.call();
       return data;
     } on DioException catch (e) {
       // Fall back to disk ONLY for transport failures. A 4xx is the server
       // answering — serving stale data over a 401 or a 404 would hide a real
       // problem behind data that looks fine.
-      if (cache != null && _isTransport(e)) {
+      if (keepCopy && cache != null && _isTransport(e)) {
         final cached = await cache!.read(key);
         if (cached != null) {
           onServingCache?.call(true);
@@ -249,6 +274,10 @@ class ApiClient {
       throw ApiException.fromDio(e);
     }
   }
+
+  /// Replace what a GET of [path] falls back to when there is no signal.
+  Future<void> saveCopy(String path, Object? body) =>
+      cache?.write(path, body) ?? Future<void>.value();
 
   /// True when the request never got an answer, as opposed to getting a bad one.
   bool _isTransport(DioException e) {
@@ -260,17 +289,20 @@ class ApiClient {
         e.type == DioExceptionType.unknown;
   }
 
+  /// [patience]: how long to wait for an answer, for what takes the server longer.
   Future<dynamic> postJson(
     String path, {
     Object? body,
     bool skipAuth = false,
     String? idempotencyKey,
+    Duration? patience,
   }) async {
     try {
       final r = await _dio.post<dynamic>(
         path,
         data: body,
         options: Options(
+          receiveTimeout: patience,
           extra: skipAuth ? {'skipAuth': true} : null,
           headers: idempotencyKey == null
               ? null

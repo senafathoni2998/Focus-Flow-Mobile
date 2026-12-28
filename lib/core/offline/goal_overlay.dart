@@ -13,13 +13,7 @@ import 'queue_op.dart';
 /// manual goal edited from 40% to 80% offline still showed 40%, and a goal
 /// created offline at 60% showed 0%. It is now recomputed — but ONLY for rows a
 /// pending op actually touched, so an untouched goal keeps the server's own
-/// figure rather than one derived from a device clock.
-///
-/// `daysRemaining` stays as the server sent it. Recomputing it would mean
-/// comparing a deadline against the phone's clock, which near midnight disagrees
-/// with the server by a whole day for no benefit. `isOverdue` IS recomputed from
-/// it, because it is defined as `daysRemaining < 0 && !isAchieved` and
-/// `isAchieved` can change under a pending edit.
+/// figure rather than this copy of its arithmetic.
 
 /// Build the goal JSON the server would have returned for a create body.
 Map<String, dynamic> goalJsonFromCreateBody(
@@ -79,20 +73,10 @@ int goalPercentOf(Map<String, dynamic> g) {
 /// Rebuild `progress` for one row after a fold changed something it derives from.
 Map<String, dynamic> withRecomputedProgress(Map<String, dynamic> g) {
   final Map<String, dynamic> out = Map<String, dynamic>.from(g);
-  final Object? prev = out['progress'];
-  final Map<String, dynamic> old =
-      prev is Map ? Map<String, dynamic>.from(prev) : <String, dynamic>{};
-
   final int percent = goalPercentOf(out);
-  final bool isAchieved = out['status'] == 'achieved' || percent >= 100;
-  final Object? days = old['daysRemaining'];
-
   out['progress'] = <String, dynamic>{
     'percent': percent,
-    'isAchieved': isAchieved,
-    // Carried, not recomputed — see the note at the top of this file.
-    'daysRemaining': days,
-    'isOverdue': days is num && days < 0 && !isAchieved,
+    'isAchieved': out['status'] == 'achieved' || percent >= 100,
   };
   return out;
 }

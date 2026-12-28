@@ -4,6 +4,7 @@ import '../core/home_widget.dart';
 import 'auth_provider.dart';
 import 'filter_provider.dart';
 import 'tasks_provider.dart';
+import 'today_provider.dart';
 
 final homeWidgetServiceProvider = Provider<HomeWidgetService>((ref) => HomeWidgetService());
 
@@ -18,7 +19,10 @@ final widgetSyncProvider = Provider<void>((ref) {
   // frame, and watching the task list is what loads it. The saved server address
   // has not been read yet at that point, so the list was requested from the
   // built-in default, bearer token included, and never from the user's server.
-  if (!ref.watch(authControllerProvider.select((s) => s.isAuthenticated))) return;
+  final AuthStatus status = ref.watch(authControllerProvider.select((s) => s.status));
+  // Anybody can look at a home screen, also after its owner signed out.
+  if (status == AuthStatus.unauthenticated) ref.read(homeWidgetServiceProvider).push(null);
+  if (status != AuthStatus.authenticated) return;
 
   // The AsyncValue is still consulted, but only for its loading/error state:
   // publish real data or nothing. An error or a first load would otherwise
@@ -31,7 +35,9 @@ final widgetSyncProvider = Provider<void>((ref) {
   // much as any other, and one ticked off offline must stop showing.
   final list = ref.watch(allTasksProvider);
 
+  // Tomorrow the same list has other tasks due.
+  ref.watch(todayProvider);
   ref
       .read(homeWidgetServiceProvider)
-      .push(buildWidgetSnapshot(list, DateTime.now()));
+      .push(buildWidgetSnapshot(list, ref.read(clockProvider)()));
 });

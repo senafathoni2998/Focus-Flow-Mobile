@@ -30,8 +30,17 @@ class ResponseCache {
   /// the previous account's cached lists straight off disk — the same
   /// cross-account leak the in-memory providers already had to be fixed for.
   String? _scope;
+  String? get scope => _scope;
 
   final Map<String, Object?> _memory = {};
+
+  /// Every change to the files, one after the other. Two writes of one file at
+  /// the same time would share its `.tmp`.
+  Future<void> _files = Future<void>.value();
+
+  /// Completes when every write so far is done. For tests, which delete the
+  /// folder afterwards.
+  Future<void> get idle => _files;
 
   Future<Directory> _resolveDir() async {
     if (_override != null) return _override;
@@ -55,19 +64,24 @@ class ResponseCache {
     return '${_scope}__$safe.json';
   }
 
-  Future<void> write(String key, Object? body) async {
-    if (_scope == null) return;
+  /// Completes when the copy is on disk. Never throws.
+  Future<void> write(String key, Object? body) {
+    if (_scope == null) return Future<void>.value();
     _memory[key] = body;
-    try {
-      final dir = await _resolveDir();
-      final tmp = File('${dir.path}/${_fileName(key)}.tmp');
-      // Write-then-rename: a process killed mid-write would otherwise leave a
-      // truncated file that reads as corrupt data rather than as no data.
-      await tmp.writeAsString(jsonEncode(body), flush: true);
-      await tmp.rename('${dir.path}/${_fileName(key)}');
-    } catch (e) {
-      debugPrint('[cache] write failed for $key: $e');
-    }
+    // Decided now: by the time its turn comes, somebody else may have signed in.
+    final String name = _fileName(key);
+    return _files = _files.then((_) async {
+      try {
+        final dir = await _resolveDir();
+        final tmp = File('${dir.path}/$name.tmp');
+        // Write-then-rename: a process killed mid-write would otherwise leave a
+        // truncated file that reads as corrupt data rather than as no data.
+        await tmp.writeAsString(jsonEncode(body), flush: true);
+        await tmp.rename('${dir.path}/$name');
+      } catch (e) {
+        debugPrint('[cache] write failed for $key: $e');
+      }
+    });
   }
 
   Future<Object?> read(String key) async {
@@ -94,6 +108,7 @@ class ResponseCache {
     _memory.clear();
     final scope = _scope;
     if (scope == null) return;
+    await _files; // or a write still on its way would outlive the clearing
     try {
       final dir = await _resolveDir();
       if (!await dir.exists()) return;

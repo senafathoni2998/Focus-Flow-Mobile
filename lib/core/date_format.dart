@@ -29,26 +29,31 @@ class Dates {
     return d?.toLocal();
   }
 
-  /// Parse a value stored at UTC-midnight (goal target dates) into the LOCAL
-  /// DateTime for the SAME calendar day, regardless of the device timezone — so a
-  /// deadline "July 20" never renders as July 19/21 on a phone in another zone.
+  /// Parse a calendar day into the LOCAL DateTime for the SAME day, regardless of
+  /// the device timezone — so a deadline "July 20" never renders as July 19/21 on a
+  /// phone in another zone. The server sends its UTC midnight (goal target dates),
+  /// our own edits hold a bare `yyyy-MM-dd`.
   static DateTime? parseUtcDay(dynamic iso) {
     if (iso == null) return null;
     final s = iso is DateTime ? iso.toIso8601String() : iso.toString();
     if (s.isEmpty) return null;
     final d = DateTime.tryParse(s);
-    if (d == null) return null;
-    final u = d.toUtc();
-    return DateTime(u.year, u.month, u.day);
+    // In UTC if it named a zone, and as written if it did not.
+    return d == null ? null : DateTime(d.year, d.month, d.day);
   }
 
   static DateTime startOfDay(DateTime d) => DateTime(d.year, d.month, d.day);
 
+  /// How many days [to] comes after [from], going by the calendar. Counted in UTC,
+  /// where every day has 24 hours.
+  static int daysBetween(DateTime from, DateTime to) =>
+      DateTime.utc(to.year, to.month, to.day)
+          .difference(DateTime.utc(from.year, from.month, from.day))
+          .inDays;
+
   /// A friendly relative label for an all-day due date.
   static String relativeDay(DateTime due, DateTime now) {
-    final sod = startOfDay(now);
-    final d = startOfDay(due);
-    final diff = d.difference(sod).inDays;
+    final diff = daysBetween(now, due);
     if (diff == 0) return 'Today';
     if (diff == 1) return 'Tomorrow';
     if (diff == -1) return 'Yesterday';

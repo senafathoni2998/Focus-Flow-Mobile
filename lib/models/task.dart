@@ -149,7 +149,9 @@ class Task {
         'dueDate': dueDate?.toIso8601String(),
         'startDate': startDate?.toIso8601String(),
         'isAllDay': isAllDay,
-        'completedAt': completedAt?.toIso8601String(),
+        // Instants carry their zone: this is also what the copy on disk holds,
+        // and the phone may be somewhere else when it is read back.
+        'completedAt': completedAt?.toUtc().toIso8601String(),
         'order': order,
         'priorityRank': priorityRank,
         'timeEstimateMin': timeEstimateMin,
@@ -161,6 +163,17 @@ class Task {
         'tags': tags.map((Tag t) => t.toJson()).toList(),
         'recurrence': recurrence?.toJson(),
         'reminders': reminders.map((ReminderSummary r) => r.toJson()).toList(),
-        'updatedAt': updatedAt?.toIso8601String(),
+        'updatedAt': updatedAt?.toUtc().toIso8601String(),
       };
+
+  /// The same task without the list, goal and labels in [ids].
+  Task without(Set<String> ids) => Task.fromJson(<String, dynamic>{
+        ...toJson(),
+        if (ids.contains(listId)) 'listId': null,
+        if (ids.contains(goalId)) 'goalId': null,
+        'tags': <Map<String, dynamic>>[
+          for (final Tag t in tags)
+            if (!ids.contains(t.id)) t.toJson(),
+        ],
+      });
 }

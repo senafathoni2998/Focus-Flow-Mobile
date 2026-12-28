@@ -285,29 +285,100 @@ void main() {
       expect(doomed.contains('other'), isFalse);
     });
 
-    test('create-then-delete offline never touches the network', () {
+    test('what is left without a row is what was not done to it, or under it', () {
       final List<QueuedOp> ops = <QueuedOp>[
-        op(id: 'c', seq: 1, kind: OpKind.createTask, target: '', assigns: 'local_a'),
-        op(id: 'd', seq: 2, kind: OpKind.deleteTask, target: 'local_a', deps: <String>['local_a']),
+        ...chain(),
+        op(id: 's_a', seq: 6, kind: OpKind.createSession, target: '', assigns: 'local_s', deps: <String>['local_a'], body: <String, dynamic>{'taskId': 'local_a', 'type': 'pomodoro'}),
+        op(id: 's_b', seq: 7, kind: OpKind.createSession, target: '', assigns: 'local_t', deps: <String>['local_b'], body: <String, dynamic>{'taskId': 'local_b', 'type': 'pomodoro'}),
+        op(id: 'e_s', seq: 8, kind: OpKind.completeSession, target: 'local_s', deps: <String>['local_s']),
       ];
-      expect(cancelCreateThenDelete(ops, 'local_a'), isEmpty);
+      final List<QueuedOp> left = withoutRow(ops, 'local_a');
+      expect(left.map((QueuedOp o) => o.id), <String>['other', 's_a', 's_b', 'e_s']);
+      // The time was spent, whatever became of the task.
+      for (final QueuedOp session in left.sublist(1, 3)) {
+        expect(session.body, <String, dynamic>{'type': 'pomodoro'});
+        expect(session.deps, isEmpty);
+      }
+      expect(left.last.deps, <String>['local_s']);
     });
 
-    test('once the create has been attempted both ops must run', () {
-      // The outcome is unknown, so a server row may exist that only the delete
-      // can clean up. Dropping both would leak a task the user deleted.
-      final List<QueuedOp> ops = <QueuedOp>[
-        op(id: 'c', seq: 1, kind: OpKind.createTask, target: '', assigns: 'local_a', attempts: 1),
-        op(id: 'd', seq: 2, kind: OpKind.deleteTask, target: 'local_a', deps: <String>['local_a']),
-      ];
-      expect(cancelCreateThenDelete(ops, 'local_a'), isNull);
+    test('a task that was moved into a list that is deleted goes to the Inbox', () {
+      final QueuedOp move = op(target: 'srv9', deps: <String>['local_l'], body: <String, dynamic>{'title': 'Buy milk', 'listId': 'local_l'});
+      final QueuedOp left = withoutRow(<QueuedOp>[move], 'local_l').single;
+      expect(left.body, <String, dynamic>{'title': 'Buy milk', 'listId': null});
+      expect(left.deps, isEmpty);
     });
 
-    test('no delete queued means nothing is cancelled', () {
-      final List<QueuedOp> ops = <QueuedOp>[
-        op(id: 'c', seq: 1, kind: OpKind.createTask, target: '', assigns: 'local_a'),
-      ];
-      expect(cancelCreateThenDelete(ops, 'local_a'), isNull);
+    test('a create that was refused goes again with the edits in it, as new', () {
+      final QueuedOp refused = op(id: 'c', seq: 1, kind: OpKind.createTask, target: '', assigns: 'local_a', key: 'k1', body: <String, dynamic>{'title': 'Buy milk', 'listId': 'gone', 'dueDate': '2026-12-28'});
+      final QueuedOp again = createAgain(refused, <QueuedOp>[
+        op(id: 'e1', seq: 2, target: 'local_a', body: <String, dynamic>{'title': 'Buy oat milk'}),
+        op(id: 'e2', seq: 3, target: 'local_a', body: <String, dynamic>{'listId': 'local_l', 'dueDate': '', 'goalId': null}),
+      ]);
+      expect(again.assigns, 'local_a');
+      expect(again.body, <String, dynamic>{'title': 'Buy oat milk', 'listId': 'local_l'});
+      expect(again.deps, <String>['local_l']);
+      expect(again.summary, contains('Buy oat milk'));
+      expect(again.key, isNot(anyOf('k1', isNull)));
+    });
+
+    test('leaves out what goes only with the kind of habit or goal that it was', () {
+      Map<String, dynamic>? sent(Map<String, dynamic> refused, Map<String, dynamic> form) => createAgain(
+            op(id: 'c1', kind: OpKind.createHabit, assigns: 'local_a', body: refused),
+            <QueuedOp>[op(id: 'e1', seq: 2, target: 'local_a', body: form)],
+          ).body;
+      const Map<String, dynamic> steps = <String, dynamic>{'goalType': 'amount', 'targetAmount': 10000, 'unit': 'steps'};
+      const Map<String, dynamic> run = <String, dynamic>{'progressType': 'numeric', 'targetValue': 5e9, 'unit': 'km'};
+
+      expect(sent(steps, <String, dynamic>{'goalType': 'achieve'}), <String, dynamic>{'goalType': 'achieve'});
+      expect(sent(run, <String, dynamic>{'progressType': 'tasks'}), <String, dynamic>{'progressType': 'tasks'});
+      expect(sent(steps, <String, dynamic>{'targetAmount': 900}), <String, dynamic>{...steps, 'targetAmount': 900});
+      expect(sent(run, <String, dynamic>{'targetValue': 42}), <String, dynamic>{...run, 'targetValue': 42});
+    });
+  });
+
+  group('the order of the line', () {
+    List<String> order(List<QueuedOp> ops) => inOrder(ops).map((QueuedOp o) => o.id).toList();
+
+    test('is the one in which things were done', () {
+      expect(order(<QueuedOp>[op(id: 'b', seq: 2), op(id: 'c', seq: 3, target: 'srv2'), op(id: 'a', seq: 1)]),
+          <String>['a', 'b', 'c']);
+    });
+
+    test('but nothing goes before what it needs', () {
+      // A task that was refused with its step, and has now been put in a newer list.
+      expect(
+        order(<QueuedOp>[
+          op(id: 'step', seq: 2, kind: OpKind.createTask, target: '', assigns: 'local_s', deps: <String>['local_t']),
+          op(id: 'task', seq: 1, kind: OpKind.createTask, target: '', assigns: 'local_t', deps: <String>['local_l']),
+          op(id: 'list', seq: 4, kind: OpKind.createList, target: '', assigns: 'local_l'),
+          op(id: 'other', seq: 3, target: 'srv9'),
+        ]),
+        <String>['other', 'list', 'task', 'step'],
+      );
+    });
+
+    test('nor before what was done to the same row earlier', () {
+      // Into a goal that has to wait for its own list, and out of it again.
+      expect(
+        order(<QueuedOp>[
+          op(id: 'in', seq: 2, deps: <String>['local_g']),
+          op(id: 'out', seq: 3),
+          op(id: 'list', seq: 4, kind: OpKind.createList, target: '', assigns: 'local_l'),
+          op(id: 'goal', seq: 1, kind: OpKind.createGoal, target: '', assigns: 'local_g', deps: <String>['local_l']),
+        ]),
+        <String>['list', 'goal', 'in', 'out'],
+      );
+    });
+
+    test('and nothing gets lost when two of them need each other', () {
+      expect(
+        order(<QueuedOp>[
+          op(id: 'b', seq: 2, target: '', assigns: 'local_b', deps: <String>['local_a']),
+          op(id: 'a', seq: 1, target: '', assigns: 'local_a', deps: <String>['local_b']),
+        ]),
+        <String>['a', 'b'],
+      );
     });
   });
 

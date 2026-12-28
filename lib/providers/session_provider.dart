@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/focus_session.dart';
 import 'dashboard_provider.dart';
+import 'filter_provider.dart';
 import '../core/offline/queue_flusher.dart';
 import '../core/offline/queue_op.dart';
 import 'providers.dart';
@@ -123,7 +124,13 @@ class FocusController extends StateNotifier<FocusState> {
     // a round trip only meant a user on a plane could not focus at all.
     final DateTime startedAt = DateTime.now();
     final String localId = newLocalId();
-    final String? taskId = state.type == 'pomodoro' ? state.taskId : null;
+    // A task that was deleted since it was chosen would be refused, and the time
+    // with it.
+    final String? chosen = state.type != 'pomodoro'
+        ? null
+        : _ref.read(queueIdMapProvider)[state.taskId] ?? state.taskId;
+    final String? taskId =
+        _ref.read(allTasksProvider).any((t) => t.id == chosen) ? chosen : null;
 
     _deadline = startedAt.add(Duration(seconds: state.plannedSeconds));
     state = state.copyWith(

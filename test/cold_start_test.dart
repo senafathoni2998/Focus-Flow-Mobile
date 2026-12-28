@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:focusflow_mobile/app.dart';
@@ -12,6 +14,8 @@ import 'package:focusflow_mobile/core/token_storage.dart';
 import 'package:focusflow_mobile/features/auth/login_screen.dart';
 import 'package:focusflow_mobile/features/shell/home_shell.dart';
 import 'package:focusflow_mobile/providers/providers.dart';
+import 'package:focusflow_mobile/providers/tasks_provider.dart';
+import 'package:focusflow_mobile/providers/today_provider.dart';
 import 'package:focusflow_mobile/providers/write_queue_provider.dart';
 
 /// Which server the first requests of a launch go to.
@@ -30,6 +34,9 @@ class _LateKeystore implements TokenStorage {
   final String? token;
   final Completer<void> ready = Completer<void>();
 
+  /// True: it cannot say who is signed in just now.
+  bool locked = false;
+
   @override
   Future<String?> getBaseUrl() async {
     await ready.future;
@@ -40,7 +47,7 @@ class _LateKeystore implements TokenStorage {
   Future<String?> getAccessToken() async => token;
 
   @override
-  Future<String?> getUserId() async => token == null ? null : 'u1';
+  Future<String?> getUserId() async => token == null || locked ? null : 'u1';
 
   @override
   Future<void> setUserId(String id) async {}
@@ -76,7 +83,11 @@ class _RecordingClient extends ApiClient {
   final List<String> sent;
 
   @override
-  Future<dynamic> getJson(String path, {Map<String, dynamic>? query}) async {
+  Future<dynamic> getJson(
+    String path, {
+    Map<String, dynamic>? query,
+    bool keepCopy = true,
+  }) async {
     sent.add('$_apiBase$path');
     await Future<void>.delayed(Duration(milliseconds: path == '/tasks' ? 300 : 50));
     return <String, dynamic>{
@@ -84,7 +95,21 @@ class _RecordingClient extends ApiClient {
       'tasks': <dynamic>[
         _task('t1', 'Buy milk'),
         _task('t2', 'Bank'), // read before the change below arrived
-        _task('t3', 'Water the plants'),
+        <String, dynamic>{..._task('t3', 'Water the plants'), 'dueDate': '2026-12-28'},
+      ],
+      'goals': <dynamic>[
+        for (final (String title, String day, String status) in <(String, String, String)>[
+          ('Learn to swim', '2026-12-28', 'active'),
+          ('Read a book', '2026-12-26', 'active'),
+          ('Paint the door', '2026-12-26', 'achieved'),
+        ])
+          <String, dynamic>{
+            'id': title,
+            'title': title,
+            'targetDate': '${day}T00:00:00.000Z',
+            'status': status,
+            'progress': <String, dynamic>{'percent': 0, 'isAchieved': status == 'achieved'},
+          },
       ],
       // GET /sync, asked for what changed since the last time.
       'full': false,
@@ -118,12 +143,14 @@ void main() {
     WidgetTester tester,
     _LateKeystore keystore, {
     QueueDoc unsent = const QueueDoc(),
+    DateTime Function() clock = DateTime.now,
   }) async {
     sent = <String>[];
     await tester.pumpWidget(ProviderScope(
       overrides: <Override>[
         tokenStorageProvider.overrideWithValue(keystore),
         writeQueueStoreProvider.overrideWithValue(_LeftoverQueue(unsent)),
+        clockProvider.overrideWithValue(clock),
         apiClientProvider.overrideWith((Ref ref) => _RecordingClient(
               storage: keystore,
               apiBase: AppConfig(baseUrl: ref.watch(apiBaseProvider)).apiBase,
@@ -187,6 +214,239 @@ void main() {
     expect(find.text('Call the bank'), findsOneWidget);
     expect(find.text('Buy milk'), findsOneWidget);
     expect(find.text('Water the plants'), findsOneWidget);
+  });
+
+  testWidgets('leaves room for the status bar once, also under the line about being offline',
+      (WidgetTester tester) async {
+    tester.view.padding = const FakeViewPadding(top: 90);
+    addTearDown(tester.view.reset);
+    final double room = 90 / tester.view.devicePixelRatio;
+    final _LateKeystore keystore = _LateKeystore(token: 'bearer');
+    await launch(tester, keystore);
+    keystore.ready.complete();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.getSize(find.byType(AppBar).first).height, kToolbarHeight + room);
+
+    keystore.locked = true; // keeps the change below on the phone
+    unawaited(ProviderScope.containerOf(tester.element(find.byType(HomeShell)))
+        .read(tasksControllerProvider.notifier)
+        .update('t2', <String, dynamic>{'title': 'Call the bank'}));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.text('Offline — 1 change waiting'), findsOneWidget);
+    expect(tester.getSize(find.byType(AppBar).first).height, kToolbarHeight);
+  });
+
+  testWidgets('the add buttons say what they add', (WidgetTester tester) async {
+    final _LateKeystore keystore = _LateKeystore(token: 'bearer');
+    await launch(tester, keystore);
+    keystore.ready.complete();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.byTooltip('New task'), findsOneWidget);
+    await tester.tap(find.text('Habits'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byTooltip('New habit'), findsOneWidget);
+    await tester.tap(find.text('Goals'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byTooltip('New goal'), findsOneWidget);
+  });
+
+  group('back in front', () {
+    late _LateKeystore keystore;
+
+    Future<void> open(WidgetTester tester, {DateTime Function() clock = DateTime.now}) async {
+      keystore = _LateKeystore(token: 'bearer');
+      await launch(tester, keystore, clock: clock);
+      keystore.ready.complete();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      sent.clear();
+    }
+
+    Future<void> go(WidgetTester tester, List<AppLifecycleState> through) async {
+      for (final AppLifecycleState state in <AppLifecycleState>[...through, AppLifecycleState.resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    const List<AppLifecycleState> away = <AppLifecycleState>[
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+    ];
+
+    testWidgets('it asks what changed, and shows it', (WidgetTester tester) async {
+      await open(tester);
+      expect(find.text('Bank'), findsOneWidget);
+      await go(tester, away);
+
+      expect(sent, contains('$_saved/api/v1/sync'));
+      expect(sent, isNot(contains('$_saved/api/v1/tasks')));
+      expect(find.text('Call the bank'), findsOneWidget);
+    });
+
+    testWidgets('it sends what could not be sent before', (WidgetTester tester) async {
+      await open(tester);
+      keystore.locked = true;
+      unawaited(ProviderScope.containerOf(tester.element(find.byType(HomeShell)))
+          .read(tasksControllerProvider.notifier)
+          .update('t2', <String, dynamic>{'title': 'Call the bank'}));
+      await tester.pump(const Duration(seconds: 1));
+      expect(sent, isEmpty);
+      keystore.locked = false;
+      await go(tester, <AppLifecycleState>[AppLifecycleState.inactive]);
+
+      expect(sent, contains('$_saved/api/v1/tasks/t2'));
+    });
+
+    testWidgets('it does not when only a dialog passed over it', (WidgetTester tester) async {
+      await open(tester);
+      await go(tester, <AppLifecycleState>[AppLifecycleState.inactive]);
+
+      expect(sent, isEmpty);
+    });
+
+    for (final (String tab, String path) in <(String, String)>[
+      ('Habits', '/habits'),
+      ('Goals', '/goals'),
+      ('Stats', '/analytics'),
+    ]) {
+      testWidgets('$tab loads again: the server works those out', (WidgetTester tester) async {
+        await open(tester);
+        await tester.tap(find.text(tab).last);
+        await tester.pump(const Duration(seconds: 1));
+        sent.clear();
+        await go(tester, away);
+
+        expect(sent, containsAll(<String>['$_saved/api/v1/sync', '$_saved/api/v1$path']));
+      });
+    }
+
+    group('on another day', () {
+      late DateTime Function() clock;
+      late Duration asleep;
+      late List<int> dueOnHomeScreen;
+
+      /// With the goals in front. Timers stand still while the phone is [asleep].
+      Future<void> openAt(WidgetTester tester, DateTime start) async {
+        asleep = Duration.zero;
+        dueOnHomeScreen = <int>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('focusflow/widget'),
+          (MethodCall call) async {
+            dueOnHomeScreen.add((jsonDecode(call.arguments as String) as Map)['count'] as int);
+            return null;
+          },
+        );
+        final DateTime zero = tester.binding.clock.now();
+        clock = () => start.add(tester.binding.clock.now().difference(zero)).add(asleep);
+        await open(tester, clock: clock);
+      }
+
+      Future<void> openGoalsAt(WidgetTester tester, DateTime start) async {
+        await openAt(tester, start);
+        await tester.tap(find.text('Goals').last);
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('1d left'), findsOneWidget);
+        expect(dueOnHomeScreen, <int>[0]);
+        sent.clear();
+      }
+
+      Color? colorOf(Text text) => text.style!.color;
+      ColorScheme colors(WidgetTester tester) =>
+          Theme.of(tester.element(find.byType(HomeShell))).colorScheme;
+
+      void expectTheNextDay(WidgetTester tester) {
+        expect(colorOf(tester.widget(find.text('Due today'))), colors(tester).onSurfaceVariant);
+        expect(dueOnHomeScreen, <int>[0, 1]);
+        expect(sent, containsAll(<String>['$_saved/api/v1/sync', '$_saved/api/v1/goals']));
+        expect(sent.toSet(), hasLength(sent.length), reason: 'nothing is asked for twice');
+      }
+
+      testWidgets('it knows', (WidgetTester tester) async {
+        await openGoalsAt(tester, DateTime(2026, 12, 27, 22));
+        asleep = const Duration(hours: 9);
+        await go(tester, away);
+        expectTheNextDay(tester);
+      });
+
+      testWidgets('it knows at midnight, if it never left', (WidgetTester tester) async {
+        await openGoalsAt(tester, DateTime(2026, 12, 27, 23, 59));
+        await tester.pump(DateTime(2026, 12, 28).difference(clock()));
+        expect(dueOnHomeScreen, <int>[0, 1]); // before the server has said anything
+        await tester.pump(const Duration(seconds: 1));
+        expectTheNextDay(tester);
+      });
+
+      group('the calendar', () {
+        Future<void> openCalendar(WidgetTester tester) async {
+          // The size of a phone, so that the day below the month is on the screen.
+          tester.view
+            ..physicalSize = const Size(400, 900)
+            ..devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          await openAt(tester, DateTime(2026, 12, 31, 22));
+          await tester.tap(find.byTooltip('View'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byIcon(Icons.calendar_month_outlined).last);
+          await tester.pumpAndSettle();
+        }
+
+        testWidgets('is on the new day', (WidgetTester tester) async {
+          await openCalendar(tester);
+          expect(find.text('31 December'), findsOneWidget);
+
+          asleep = const Duration(hours: 9);
+          await go(tester, away);
+          expect(find.text('January 2027'), findsOneWidget);
+          expect(find.text('1 January'), findsOneWidget);
+        });
+
+        testWidgets('stays on the day that was picked', (WidgetTester tester) async {
+          await openCalendar(tester);
+          await tester.tap(find.text('28'));
+          await tester.pump();
+
+          asleep = const Duration(hours: 9);
+          await go(tester, away);
+          expect(find.text('28 December'), findsOneWidget);
+        });
+      });
+
+      testWidgets('a goal past its date stands out, unless it was achieved',
+          (WidgetTester tester) async {
+        await openGoalsAt(tester, DateTime(2026, 12, 27, 22));
+        expect(
+          tester.widgetList<Text>(find.text('1d overdue')).map(colorOf),
+          <Color>[colors(tester).error, colors(tester).onSurfaceVariant],
+        );
+      });
+    });
+  });
+
+  testWidgets('going back to the tasks asks for everything in the drawer again',
+      (WidgetTester tester) async {
+    final _LateKeystore keystore = _LateKeystore(token: 'bearer');
+    await launch(tester, keystore);
+    keystore.ready.complete();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('Goals').last);
+    await tester.pump(const Duration(seconds: 1));
+    sent.clear();
+    await tester.tap(find.text('Tasks').last);
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(sent, containsAll(<String>[
+      for (final String path in <String>['tasks', 'lists', 'tags', 'saved-filters'])
+        '$_saved/api/v1/$path',
+    ]));
   });
 
   testWidgets('asks for no tasks while nobody is signed in', (WidgetTester tester) async {

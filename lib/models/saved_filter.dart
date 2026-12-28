@@ -26,4 +26,7 @@ class SavedFilter {
         query: asString(j['query']),
         order: asInt(j['order']),
       );
+
+  Map<String, dynamic> toJson() =>
+      <String, dynamic>{'id': id, 'name': name, 'query': query, 'order': order};
 }

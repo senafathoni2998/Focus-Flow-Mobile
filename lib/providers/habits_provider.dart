@@ -3,112 +3,47 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/date_format.dart';
 import '../core/offline/queue_flusher.dart';
 import '../core/offline/queue_op.dart';
-import '../data/habit_repository.dart';
 import '../models/habit.dart';
 import 'providers.dart';
+import 'server_list_controller.dart';
+import 'today_provider.dart';
 import 'write_queue_provider.dart';
 
-/// Server truth for habits. Pending writes are folded on top in
-/// [allHabitsProvider] — every habit reader watches that, never this directly.
-class HabitsController extends StateNotifier<AsyncValue<List<Habit>>> {
-  HabitsController(this._ref) : super(const AsyncValue.loading()) {
-    load();
-  }
+/// The habits the server knows, archived ones left out as `GET /habits` does.
+/// Pending writes are folded on top in [allHabitsProvider] — every habit reader
+/// watches that, never this directly.
+class HabitsController extends ServerListController<Habit> {
+  HabitsController(super.ref);
 
-  final Ref _ref;
-  HabitRepository get _repo => _ref.read(habitRepositoryProvider);
-  QueueFlusher get _queue => _ref.read(queueFlusherProvider);
-  List<Habit> get _current => state.valueOrNull ?? const <Habit>[];
+  QueueFlusher get _queue => ref.read(queueFlusherProvider);
 
-  /// The same staleness guard TasksController and GoalsController carry: a slow
-  /// GET landing after an acked write would otherwise drop a habit just made.
-  int _gen = 0;
+  @override
+  Future<List<Habit>> fetch() => ref.read(habitRepositoryProvider).list();
+  @override
+  Future<void> saveCopy(List<Habit> rows) => ref.read(habitRepositoryProvider).saveCopy(rows);
+  @override
+  Habit parse(Map<String, dynamic> row) => Habit.fromJson(row);
+  @override
+  String idOf(Habit row) => row.id;
+  @override
+  bool belongs(Habit row) => !row.archived;
 
-  Future<void> load() async {
-    state = const AsyncValue.loading();
-    await refresh();
-  }
-
-  Future<void> refresh() async {
-    final gen = ++_gen;
-    try {
-      final fetched = await _repo.list();
-      if (gen != _gen) return;
-      state = AsyncValue.data(fetched);
-    } catch (e, st) {
-      if (gen != _gen) return;
-      // Keep the cached list alongside the error. Replacing it outright collapsed
-      // the collection to [], so a mutation whose follow-up refresh failed (a POST
-      // that succeeded, then a Wi-Fi -> LTE handover) blanked the whole screen and
-      // read as "save failed" — inviting a duplicate.
-      state = state.hasValue
-          ? AsyncValue<List<Habit>>.error(e, st).copyWithPrevious(state)
-          : AsyncValue.error(e, st);
-    }
-  }
-
-  /// Like [refresh] but RETHROWS, so a mutation's caller can surface the failure
-  /// instead of it being swallowed into the state and the mutation looking fine.
-  Future<void> reload() async {
-    final gen = ++_gen;
-    final fetched = await _repo.list();
-    if (gen != _gen) return;
-    state = AsyncValue.data(fetched);
+  /// Most writes are answered without the streak and the rest of the stats, which
+  /// the server works out for the list. Those stay as they were until the next pull.
+  @override
+  void upsertFromServer(Map<String, dynamic> json) {
+    final Habit? before = held.where((Habit h) => h.id == json['id']).firstOrNull;
+    super.upsertFromServer(<String, dynamic>{...?before?.toJson(), ...json});
   }
 
   String _nameOf(String id) {
-    for (final h in _current) {
+    for (final h in held) {
       if (h.id == id) return h.name;
     }
     return '';
   }
 
   int get _now => DateTime.now().millisecondsSinceEpoch;
-
-  /// Merge one delta-sync batch into server truth.
-  ///
-  /// Only reached after a drain, where the rows carry a proper `stats` — the
-  /// habit LIST endpoint attaches it and, since the sync-shape fix, so does the
-  /// delta. That is precisely why an individual ack is NOT folded: see the habit
-  /// case in write_queue_provider's onServerRow.
-  void applyServerDelta(
-    List<Map<String, dynamic>> rows,
-    Set<String> deletedIds, {
-    required bool full,
-  }) {
-    if (full) {
-      _gen++;
-      // `/sync` returns EVERY habit including archived ones, where `GET /habits`
-      // returns only the active list this controller holds. Without the filter a
-      // full sync would resurrect archived habits onto the Habits tab.
-      state = AsyncValue.data(rows
-          .map(Habit.fromJson)
-          .where((h) => !h.archived)
-          .toList());
-      return;
-    }
-    if (rows.isEmpty && deletedIds.isEmpty) return;
-    final list = [..._current];
-    for (final row in rows) {
-      final h = Habit.fromJson(row);
-      final i = list.indexWhere((x) => x.id == h.id);
-      // An archived habit is a REMOVAL from this list, not an update to it. It
-      // is still a live row on the server, so it gets no tombstone and would
-      // otherwise sit here as a ghost until the next full fetch.
-      if (h.archived) {
-        if (i >= 0) list.removeAt(i);
-        continue;
-      }
-      if (i >= 0) {
-        list[i] = h;
-      } else {
-        list.add(h);
-      }
-    }
-    if (deletedIds.isNotEmpty) list.removeWhere((h) => deletedIds.contains(h.id));
-    _gen++;
-    state = AsyncValue.data(list);
-  }
 
   Future<SubmitOutcome> create(Map<String, dynamic> body) async {
     final op = QueuedOp(
@@ -154,12 +89,7 @@ class HabitsController extends StateNotifier<AsyncValue<List<Habit>>> {
       summary: summaryFor(OpKind.deleteHabit, null, _nameOf(id)),
       createdAtMs: _now,
     );
-    final outcome = (await _queue.submit(op)).outcome;
-    if (outcome == SubmitOutcome.sent) {
-      _gen++;
-      state = AsyncValue.data(_current.where((h) => h.id != id).toList());
-    }
-    return outcome;
+    return (await _queue.submit(op)).outcome;
   }
 
   Future<SubmitOutcome> archive(String id) => _setArchived(id, true);
@@ -184,29 +114,7 @@ class HabitsController extends StateNotifier<AsyncValue<List<Habit>>> {
       summary: summaryFor(OpKind.setHabitArchived, body, _nameOf(id)),
       createdAtMs: _now,
     );
-    final outcome = (await _queue.submit(op)).outcome;
-    if (outcome == SubmitOutcome.sent && archived) {
-      _gen++;
-      state = AsyncValue.data(_current.where((h) => h.id != id).toList());
-    }
-    return outcome;
-  }
-
-  /// Fold one acked row into server truth, leaving the overlay to be recomputed.
-  ///
-  /// Only a CHECK-IN reaches this — see the habit case in write_queue_provider.
-  void upsertFromServer(Map<String, dynamic> row) {
-    final h = Habit.fromJson(row);
-    if (h.id.isEmpty) return;
-    final list = [..._current];
-    final i = list.indexWhere((x) => x.id == h.id);
-    if (i >= 0) {
-      list[i] = h;
-    } else if (!h.archived) {
-      list.add(h);
-    }
-    _gen++;
-    state = AsyncValue.data(list);
+    return (await _queue.submit(op)).outcome;
   }
 
   /// Check in [delta] (default +1) for today.
@@ -224,7 +132,7 @@ class HabitsController extends StateNotifier<AsyncValue<List<Habit>>> {
     // Same defect the focus timer's frozen startTime exists to prevent.
     final body = <String, dynamic>{
       'delta': delta,
-      'date': Dates.ymd(DateTime.now()),
+      'date': Dates.ymd(ref.read(clockProvider)()),
     };
     final op = QueuedOp(
       id: newOpId(),

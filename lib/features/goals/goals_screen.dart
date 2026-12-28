@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants.dart';
+import '../../core/number_input.dart';
 import '../../core/offline/queue_flusher.dart';
 import '../../core/date_format.dart';
 import '../../models/goal.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/goals_provider.dart';
+import '../../providers/today_provider.dart';
 import '../../widgets/common.dart';
 
 class GoalsScreen extends ConsumerWidget {
@@ -24,6 +26,7 @@ class GoalsScreen extends ConsumerWidget {
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const GoalEditorScreen()),
         ),
+        tooltip: 'New goal',
         child: const Icon(Icons.add),
       ),
       body: state.when(
@@ -83,6 +86,9 @@ class _GoalCard extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final color = semanticColor(goal.color);
     final p = goal.progress;
+    final DateTime? target = goal.targetDate;
+    final int? daysLeft =
+        target == null ? null : Dates.daysBetween(ref.watch(todayProvider), target);
     final ctrl = ref.read(goalsControllerProvider.notifier);
 
     Future<void> run(Future<SubmitOutcome> Function() f) async {
@@ -160,12 +166,12 @@ class _GoalCard extends ConsumerWidget {
                 child: Text(subtitle(),
                     style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
               ),
-              if (goal.targetDate != null)
+              if (daysLeft != null)
                 Text(
-                  _deadline(p.daysRemaining),
+                  _deadline(daysLeft),
                   style: TextStyle(
                     fontSize: 12,
-                    color: p.isOverdue ? scheme.error : scheme.onSurfaceVariant,
+                    color: daysLeft < 0 && !p.isAchieved ? scheme.error : scheme.onSurfaceVariant,
                   ),
                 ),
             ],
@@ -194,8 +200,7 @@ class _GoalCard extends ConsumerWidget {
     );
   }
 
-  String _deadline(int? days) {
-    if (days == null) return '';
+  String _deadline(int days) {
     if (days < 0) return '${-days}d overdue';
     if (days == 0) return 'Due today';
     return '${days}d left';
@@ -234,7 +239,7 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
     final g = widget.goal;
     _title = TextEditingController(text: g?.title ?? '');
     _desc = TextEditingController(text: g?.description ?? '');
-    _target = TextEditingController(text: g?.targetValue != null ? _fmt(g!.targetValue!) : '');
+    _target = TextEditingController(text: g?.targetValue != null ? numberToEdit(g!.targetValue!) : '');
     _unit = TextEditingController(text: g?.unit ?? '');
     _icon = g?.icon ?? '🎯';
     _color = g?.color ?? 'primary';
@@ -269,12 +274,10 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
       showError(context, 'Title is required');
       return;
     }
-    if (_progressType == 'numeric') {
-      final t = double.tryParse(_target.text.trim());
-      if (t == null || t <= 0) {
-        showError(context, 'Enter a positive target value');
-        return;
-      }
+    final target = readNumber(_target.text);
+    if (_progressType == 'numeric' && (target == null || target <= 0)) {
+      showError(context, 'Enter a positive target value');
+      return;
     }
     final body = <String, dynamic>{
       'title': title,
@@ -283,7 +286,7 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
       'color': _color,
       'progressType': _progressType,
       'targetDate': _targetDate != null ? Dates.ymd(_targetDate!) : null,
-      if (_progressType == 'numeric') 'targetValue': double.tryParse(_target.text.trim()) ?? 1,
+      if (_progressType == 'numeric') 'targetValue': target,
       // Send an explicit null when cleared, like `description` above. Omitting the
       // key entirely meant goalService's `if (k in v)` allowlist never wrote it, so
       // a numeric goal's unit could not be removed from the phone at all — only
@@ -492,6 +495,4 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
 
   Widget _label(String t) =>
       Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(t, style: const TextStyle(fontWeight: FontWeight.w600)));
-
-  String _fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
 }

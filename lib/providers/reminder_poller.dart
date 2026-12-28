@@ -50,10 +50,13 @@ class ReminderPoller {
     // A slow request must not stack up behind the next tick.
     if (_inFlight) return;
     _inFlight = true;
+    // Another one after signing out and in. What was found for the account before
+    // is not for the eyes of this one.
+    final Timer? session = _timer;
     try {
       final repo = _ref.read(reminderRepositoryProvider);
       final due = await repo.due();
-      if (due.isEmpty) return;
+      if (due.isEmpty || _timer != session) return;
 
       final fresh = due.where((r) => !_shown.contains(r.id)).toList();
       if (fresh.isEmpty) return;
@@ -67,6 +70,7 @@ class ReminderPoller {
       await repo.dispatch(fresh.map((r) => r.id).toList());
 
       for (final r in fresh) {
+        if (_timer != session) return;
         await NotificationService.instance.show(
           id: notificationIdFor(r.id),
           title: 'Reminder',

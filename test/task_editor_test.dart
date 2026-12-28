@@ -1,12 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:focusflow_mobile/core/api_exception.dart';
 import 'package:focusflow_mobile/core/offline/queue_flusher.dart';
 import 'package:focusflow_mobile/features/tasks/task_editor_screen.dart';
+import 'package:focusflow_mobile/features/tasks/tasks_screen.dart';
 import 'package:focusflow_mobile/models/task.dart';
+import 'package:focusflow_mobile/models/task_list.dart';
 import 'package:focusflow_mobile/providers/filter_provider.dart';
+import 'package:focusflow_mobile/providers/lists_provider.dart';
 import 'package:focusflow_mobile/providers/tags_provider.dart';
 import 'package:focusflow_mobile/providers/tasks_provider.dart';
+import 'package:focusflow_mobile/providers/write_queue_provider.dart';
 
 /// Save takes what is on the screen — including a tag that was typed but never
 /// confirmed with the plus button, which used to vanish without a word.
@@ -16,19 +23,47 @@ class _RecordingTasks extends TasksController {
   final List<Map<String, dynamic>> saved;
 
   @override
-  Future<void> load() async {}
+  Future<SubmitOutcome> delete(String id) => throw ApiException('This step cannot go');
+
+  /// What the next create waits for, when set. It may be told to fail.
+  Completer<void>? answer;
+
+  /// The title that is refused.
+  String? unwanted;
+
+  @override
+  Future<void> load() async => state = const AsyncValue<List<Task>>.data(<Task>[]);
 
   @override
   Future<SubmitOutcome> create(Map<String, dynamic> body) async {
     saved.add(body);
+    await answer?.future;
+    if (body['title'] == unwanted) throw ApiException('Parent task not found');
     return SubmitOutcome.sent;
   }
 
   @override
-  Future<SubmitOutcome> update(String id, Map<String, dynamic> body) async {
-    saved.add(body);
+  Future<SubmitOutcome> update(String id, Map<String, dynamic> body, {DateTime? basedOn}) async {
+    saved.add(<String, dynamic>{...body, 'basedOn': basedOn});
     return SubmitOutcome.sent;
   }
+}
+
+class _Lists extends ListsController {
+  _Lists(super.ref, this.lists);
+  final List<TaskList> lists;
+  @override
+  Future<void> load() async => become(lists);
+  void become(List<TaskList> lists) => state = AsyncValue<List<TaskList>>.data(lists);
+  void fail() => state = AsyncValue<List<TaskList>>.error('Unauthorized', StackTrace.empty);
+}
+
+/// Only who is signed in.
+class _Queue implements QueueFlusher {
+  @override
+  String? account = 'u1';
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
 class _NoTags extends TagsController {
@@ -39,9 +74,18 @@ class _NoTags extends TagsController {
 
 void main() {
   late List<Map<String, dynamic>> saved;
+  late _RecordingTasks tasks;
+  late _Queue queue;
+  late ProviderContainer app;
 
-  Future<void> open(WidgetTester tester, {Task? task}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    Task? task,
+    List<TaskList> lists = const <TaskList>[],
+    Widget? home,
+  }) async {
     saved = <Map<String, dynamic>>[];
+    queue = _Queue();
     // Tall enough for the whole form: it is a lazy list, and a field that is off
     // screen does not exist yet.
     tester.view.physicalSize = const Size(800, 2400);
@@ -50,13 +94,17 @@ void main() {
 
     await tester.pumpWidget(ProviderScope(
       overrides: <Override>[
+        queueFlusherProvider.overrideWithValue(queue),
         tasksControllerProvider.overrideWith((Ref ref) => _RecordingTasks(ref, saved)),
         tagsControllerProvider.overrideWith((Ref ref) => _NoTags(ref)),
-        allListsProvider.overrideWithValue(const []),
+        listsControllerProvider.overrideWith((Ref ref) => _Lists(ref, lists)),
+        subtasksByParentProvider.overrideWithValue(<String, List<Task>>{
+          't1': <Task>[Task.fromJson(<String, dynamic>{'id': 's1', 'title': 'Find the keys'})],
+        }),
         allGoalsProvider.overrideWithValue(const []),
       ],
       child: MaterialApp(
-        home: Builder(
+        home: home ?? Builder(
           builder: (BuildContext context) => TextButton(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => TaskEditorScreen(task: task)),
@@ -66,8 +114,23 @@ void main() {
         ),
       ),
     ));
+    app = ProviderScope.containerOf(tester.element(find.byType(home == null ? TextButton : TasksScreen)));
+    tasks = app.read(tasksControllerProvider.notifier) as _RecordingTasks;
+    if (home != null) return;
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
+  }
+
+  /// The lists change while the form is open.
+  Future<void> listsBecome(WidgetTester tester, List<TaskList> lists) async {
+    (app.read(listsControllerProvider.notifier) as _Lists).become(lists);
+    await tester.pumpAndSettle();
+  }
+
+  /// A list that was made without a signal has been sent, and has got its real id.
+  Future<void> sent(WidgetTester tester, String localId, TaskList list) async {
+    app.read(queueIdMapProvider.notifier).state = <String, String>{localId: list.id};
+    await listsBecome(tester, <TaskList>[list]);
   }
 
   Finder field(String hint) => find.widgetWithText(TextField, hint);
@@ -98,5 +161,252 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(saved.single['tags'], <String>['errands', 'urgent']);
+  });
+
+  testWidgets('a tag that is too long is said at once, and the task waits for it',
+      (WidgetTester tester) async {
+    await open(tester);
+    await tester.enterText(field('Title'), 'Buy milk');
+    await tester.enterText(field('Add a tag'), 'x' * 51);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('A tag can have at most 50 characters.'), findsOneWidget);
+    expect(find.byType(Chip), findsNothing);
+
+    await tester.tap(find.text('Create task'));
+    await tester.pumpAndSettle();
+    expect(saved, isEmpty);
+
+    // It is still in the input, to be made shorter.
+    await tester.enterText(find.widgetWithText(TextField, 'x' * 51), 'x' * 50);
+    await tester.tap(find.text('Create task'));
+    await tester.pumpAndSettle();
+    expect(saved.single['tags'], <String>['x' * 50]);
+  });
+
+  testWidgets('an edit says which version it was made on', (WidgetTester tester) async {
+    await open(
+      tester,
+      task: Task.fromJson(<String, dynamic>{
+        'id': 't1',
+        'title': 'Buy milk',
+        'updatedAt': '2026-12-27T09:00:00.000Z',
+      }),
+    );
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+
+    expect((saved.single['basedOn'] as DateTime).toUtc(), DateTime.utc(2026, 12, 27, 9));
+  });
+
+  final TaskList work = TaskList(id: 'l1', name: 'Work');
+
+  Task milk({String? listId}) =>
+      Task.fromJson(<String, dynamic>{'id': 't1', 'title': 'Buy milk', 'listId': listId});
+
+  group('a step typed, but not added yet, when the task is saved', () {
+    Future<void> type(WidgetTester tester, String text) => tester.enterText(field('Add a subtask'), text);
+    Future<void> press(WidgetTester tester, String button) async {
+      await tester.tap(find.text(button));
+      await tester.pump();
+    }
+
+    testWidgets('is saved with it, and first', (WidgetTester tester) async {
+      await open(tester, task: milk());
+      await type(tester, 'Bring a bag');
+      await press(tester, 'Save changes');
+      await tester.pumpAndSettle();
+
+      expect(saved.map((Map<String, dynamic> m) => m['title']), <String>['Bring a bag', 'Buy milk']);
+      expect(saved.first['parentTaskId'], 't1');
+      expect(find.text('Edit task'), findsNothing);
+    });
+
+    testWidgets('keeps the form open when it is refused', (WidgetTester tester) async {
+      await open(tester, task: milk());
+      tasks.answer = Completer<void>()..future.ignore();
+      await type(tester, 'Bring a bag');
+      await press(tester, 'Save changes');
+      tasks.answer!.completeError(ApiException('Parent task not found'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('"Bring a bag" was not added. Parent task not found'), findsOneWidget);
+      expect(find.text('Bring a bag'), findsOneWidget);
+      expect(saved, hasLength(1));
+
+      tasks.answer = null;
+      await press(tester, 'Save changes');
+      await tester.pumpAndSettle();
+      expect(saved, hasLength(3));
+    });
+
+    testWidgets('is added once, however often it is asked for', (WidgetTester tester) async {
+      await open(tester, task: milk());
+      tasks.answer = Completer<void>();
+      await type(tester, 'Bring a bag');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await press(tester, 'Save changes');
+      expect(saved, hasLength(1));
+
+      await type(tester, 'Bring a big bag'); // meanwhile
+      tasks.answer!.complete();
+      tasks.answer = null;
+      await tester.pumpAndSettle();
+      expect(saved.map((Map<String, dynamic> m) => m['title']),
+          <String>['Bring a bag', 'Bring a big bag', 'Buy milk']);
+    });
+
+    group('while another one is still on its way', () {
+      Iterable<Object?> titles() => saved.map((Map<String, dynamic> m) => m['title']);
+      Future<void> addOneAndSaveWithTheNext(WidgetTester tester) async {
+        await open(tester, task: milk());
+        tasks.answer = Completer<void>();
+        await type(tester, 'Bring a bag');
+        await tester.tap(find.byIcon(Icons.add).last);
+        await type(tester, 'Ask the price');
+        await press(tester, 'Save changes');
+      }
+
+      testWidgets('comes after it, even if the form is left', (WidgetTester tester) async {
+        await addOneAndSaveWithTheNext(tester);
+        await tester.pageBack();
+        for (int i = 0; i < 3; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        expect(find.text('Edit task'), findsNothing);
+        expect(titles(), <String>['Bring a bag']);
+        tasks.answer!.complete();
+        await tester.pumpAndSettle();
+        expect(titles(), <String>['Bring a bag', 'Ask the price', 'Buy milk']);
+      });
+
+      for (final bool left in <bool>[true, false]) {
+        testWidgets('is not sent in the name of who signed in meanwhile (form left: $left)', (WidgetTester tester) async {
+          await addOneAndSaveWithTheNext(tester);
+          if (left) await tester.pageBack();
+          for (int i = 0; i < 3; i++) {
+            await tester.pump(const Duration(seconds: 1));
+          }
+          queue.account = 'u2';
+          tasks.answer!.complete();
+          await tester.pumpAndSettle();
+          expect(titles(), <String>['Bring a bag']);
+        });
+      }
+
+      testWidgets('does not close the form when that one is refused', (WidgetTester tester) async {
+        await addOneAndSaveWithTheNext(tester);
+        tasks.unwanted = 'Bring a bag';
+        tasks.answer!.complete();
+        await tester.pumpAndSettle();
+        expect(titles(), <String>['Bring a bag', 'Ask the price']);
+        expect(find.text('"Bring a bag" was not added. Parent task not found'), findsOneWidget);
+      });
+    });
+
+    testWidgets('is still there after looking at the top of the form', (WidgetTester tester) async {
+      await open(tester, task: milk());
+      tester.view.physicalSize = const Size(800, 500); // a real screen shows a part of it
+      await tester.pumpAndSettle();
+      final Finder form = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(field('Add a subtask'), 200, scrollable: form);
+      await type(tester, 'Bring a bag');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.scrollUntilVisible(field('Title'), -200, scrollable: form);
+      await press(tester, 'Save changes');
+      await tester.pumpAndSettle();
+      expect(saved.first['title'], 'Bring a bag');
+    });
+  });
+
+  testWidgets('a step that cannot be deleted says so', (WidgetTester tester) async {
+    await open(tester, task: milk());
+    await tester.tap(find.descendant(
+        of: find.widgetWithText(ListTile, 'Find the keys'), matching: find.byIcon(Icons.clear)));
+    await tester.pumpAndSettle();
+    expect(find.text('This step cannot go'), findsOneWidget);
+  });
+
+  group('a list that is gone', () {
+    /// Where the task goes, and the step that was typed with it.
+    Future<List<Object?>> listsAfterSaving(WidgetTester tester) async {
+      await tester.enterText(field('Add a subtask'), 'Bring a bag');
+      await tester.tap(find.text('Save changes'));
+      await tester.pumpAndSettle();
+      return saved.map((Map<String, dynamic> m) => m['listId']).toList();
+    }
+
+    testWidgets('shows as Inbox, so that is where the task goes', (WidgetTester tester) async {
+      await open(tester, task: milk(listId: 'l1'), lists: <TaskList>[work]);
+      expect(find.text('Work'), findsOneWidget);
+      await listsBecome(tester, <TaskList>[]);
+      expect(find.text('Inbox'), findsOneWidget);
+      expect(await listsAfterSaving(tester), <Object?>[null, null]);
+    });
+
+    testWidgets('and where a step goes that is added there and then', (WidgetTester tester) async {
+      await open(tester, task: milk(listId: 'l1'), lists: <TaskList>[work]);
+      await listsBecome(tester, <TaskList>[]);
+      await tester.enterText(field('Add a subtask'), 'Bring a bag');
+      await tester.tap(find.byIcon(Icons.add).last);
+      await tester.pumpAndSettle();
+      expect(saved.single, isNot(contains('listId')));
+    });
+
+    testWidgets('is where a new task goes no more, when a saved view still names it', (WidgetTester tester) async {
+      await open(tester, home: const TasksScreen(), lists: <TaskList>[work]);
+      app.read(taskFilterProvider.notifier).state = const TaskFilter(listId: 'l9');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Inbox'), findsOneWidget);
+      await tester.enterText(field('Title'), 'Write the report');
+      await tester.tap(find.text('Create task'));
+      await tester.pumpAndSettle();
+      expect(saved.single, isNot(contains('listId')));
+    });
+
+    testWidgets('was made on this phone and given up since', (WidgetTester tester) async {
+      await open(tester, task: milk(listId: 'local_l9'), lists: <TaskList>[work]);
+      expect(await listsAfterSaving(tester), <Object?>[null, null]);
+    });
+
+    testWidgets('is not one of which nothing is known since the session expired', (WidgetTester tester) async {
+      await open(tester, task: milk(listId: 'l1'), lists: <TaskList>[work]);
+      (app.read(listsControllerProvider.notifier) as _Lists).fail();
+      await tester.pumpAndSettle();
+      expect(await listsAfterSaving(tester), <Object?>['l1', 'l1']);
+    });
+
+    testWidgets('is not one that this phone does not know yet', (WidgetTester tester) async {
+      await open(tester, task: milk(listId: 'made on the web'), lists: <TaskList>[work]);
+      expect(await listsAfterSaving(tester), <Object?>['made on the web', 'made on the web']);
+    });
+  });
+
+  group('a list that was made without a signal, and has been sent since', () {
+    testWidgets('is still the one that was chosen in the form', (WidgetTester tester) async {
+      await open(tester, task: milk(listId: 'local_1'), lists: <TaskList>[TaskList(id: 'local_1', name: 'Work')]);
+      await sent(tester, 'local_1', work);
+      expect(find.text('Work'), findsOneWidget);
+      await tester.tap(find.text('Save changes'));
+      await tester.pumpAndSettle();
+      expect(saved.single['listId'], 'l1');
+    });
+
+    testWidgets('is still the one being looked at, and gets what is added there', (WidgetTester tester) async {
+      await open(tester, home: const TasksScreen(), lists: <TaskList>[TaskList(id: 'local_1', name: 'Work')]);
+      app.read(taskFilterProvider.notifier).state = const TaskFilter(listId: 'local_1');
+      await sent(tester, 'local_1', work);
+      expect(find.widgetWithText(AppBar, 'Work'), findsOneWidget);
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.enterText(field('Title'), 'Write the report');
+      await tester.tap(find.text('Create task'));
+      await tester.pumpAndSettle();
+      expect(saved.single['listId'], 'l1');
+    });
   });
 }

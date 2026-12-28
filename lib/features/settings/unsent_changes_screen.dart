@@ -143,7 +143,7 @@ class _DeadRow extends ConsumerWidget {
   String get _why {
     switch (op.reason) {
       case DeadReason.orphaned:
-        return 'The task it belongs to was never created.';
+        return 'What it belongs to was not saved.';
       case DeadReason.unconfirmed:
         return op.errorMessage ?? "We couldn't confirm this was saved.";
       case DeadReason.expired:

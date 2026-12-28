@@ -286,7 +286,6 @@ Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
       );
     },
   );
-  controller.dispose();
   if (password == null) return;
 
   try {

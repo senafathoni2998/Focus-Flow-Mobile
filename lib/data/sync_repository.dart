@@ -17,6 +17,8 @@ class SyncDelta {
     required this.tags,
     required this.habits,
     required this.goals,
+    required this.savedFilters,
+    required this.sessionsChanged,
     required this.deleted,
   });
 
@@ -42,6 +44,12 @@ class SyncDelta {
   final List<Map<String, dynamic>> habits;
 
   final List<Map<String, dynamic>> goals;
+  final List<Map<String, dynamic>> savedFilters;
+
+  /// Whether a focus session was started or ended. The rows themselves are not
+  /// needed here; what the server works out from them (a task's `actualMin`, the
+  /// figures on Stats) is, and that never shows up as a change of its own.
+  final bool sessionsChanged;
 
   /// `(entityType, entityId)` pairs from the server's tombstones — the only way
   /// a delta can tell a client that something is gone, since a deleted row
@@ -64,6 +72,8 @@ class SyncDelta {
       tags: asMapList(changed['tags']),
       habits: asMapList(changed['habits']),
       goals: asMapList(changed['goals']),
+      savedFilters: asMapList(changed['savedFilters']),
+      sessionsChanged: asMapList(changed['focusSessions']).isNotEmpty,
       deleted: deleted,
     );
   }
@@ -78,6 +88,9 @@ class SyncRepository {
     final data = await _api.getJson(
       '/sync',
       query: cursor == null ? null : <String, dynamic>{'since': cursor},
+      // The cursor is part of the address, so every answer would be a file of
+      // its own that nothing ever asks for again.
+      keepCopy: false,
     );
     return SyncDelta.fromJson(asMap(data));
   }

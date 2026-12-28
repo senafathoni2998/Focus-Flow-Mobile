@@ -298,12 +298,17 @@ class _Keystore implements TokenStorage {
       : _access = signedIn ? account : null,
         _user = account;
 
-  final String _base;
+  String _base;
   String? _access;
   String? _user;
 
+  /// What clearing the tokens waits for, when set.
+  Completer<void>? slow;
+
   @override
   Future<String?> getBaseUrl() async => _base;
+  @override
+  Future<void> setBaseUrl(String url) async => _base = url;
   @override
   Future<String?> getAccessToken() async => _access;
   @override
@@ -316,7 +321,11 @@ class _Keystore implements TokenStorage {
   Future<void> saveTokens({required String access, required String refresh}) async =>
       _access = access;
   @override
-  Future<void> clearTokens() async => _access = null;
+  Future<void> clearTokens() async {
+    await slow?.future;
+    _access = null;
+  }
+
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -336,7 +345,7 @@ class _QueueFile extends WriteQueueStore {
 
 /// The app without its screens.
 class App {
-  App._(this._container, this._copies, this._queue);
+  App._(this._container, this._copies, this._queue, this._keystore);
 
   /// Signed in as [account], talking to [server], keeping its files in [disk].
   /// Opening it again on the same folder is a restart. Not [signedIn]: that was the
@@ -354,14 +363,14 @@ class App {
     Directory folder(String name) => Directory('${disk.path}/$name')..createSync();
     final ResponseCache copies = ResponseCache(directory: folder('response_cache'));
     final _QueueFile queue = _QueueFile(directory: folder('write_queue'));
+    final _Keystore keystore = _Keystore(server.base, account, signedIn: signedIn);
     final ProviderContainer container = ProviderContainer(overrides: <Override>[
-      tokenStorageProvider
-          .overrideWithValue(_Keystore(server.base, account, signedIn: signedIn)),
+      tokenStorageProvider.overrideWithValue(keystore),
       responseCacheProvider.overrideWithValue(copies),
       writeQueueStoreProvider.overrideWithValue(queue),
       clockProvider.overrideWithValue(clock),
     ]);
-    final App app = App._(container, copies, queue);
+    final App app = App._(container, copies, queue, keystore);
     addTearDown(app.close);
     if (watching != null) app.watch(watching); // from before it knows who is signed in
     await until(
@@ -374,7 +383,11 @@ class App {
   final ProviderContainer _container;
   final ResponseCache _copies;
   final _QueueFile _queue;
+  final _Keystore _keystore;
   bool _open = true;
+
+  /// Have the keystore take until [done] to forget who is signed in.
+  void slowToSignOut(Completer<void> done) => _keystore.slow = done;
 
   /// Every state of the queue that went to disk, in order.
   List<QueueDoc> get written => _queue.written;

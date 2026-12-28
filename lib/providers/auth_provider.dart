@@ -188,6 +188,23 @@ class AuthController extends StateNotifier<AuthState> {
     await _forgetOwner();
   }
 
+  /// Point the app at another address, where nobody is signed in yet.
+  ///
+  /// Tokens are stored under a bare key with no origin component, and onRequest
+  /// attaches them unconditionally — so pointing the app at a different host used to
+  /// hand that host the previous server's 30-day access token, and its 90-day refresh
+  /// token on the 401 that followed. Neither is revocable server-side. Signing out on
+  /// an origin change keeps credentials with the server that issued them.
+  ///
+  /// FIRST, not after it. A new address builds the client and the write queue anew at
+  /// once. Until the tokens were gone the new host was asked for the tasks, with them;
+  /// and the new queue had not read what was unsent, and wrote over it.
+  Future<void> useServer(String address) async {
+    if (address != _ref.read(apiBaseProvider)) await logout();
+    await _ref.read(tokenStorageProvider).setBaseUrl(address);
+    _ref.read(apiBaseProvider.notifier).state = address;
+  }
+
   /// Delete the account on the server, then leave locally.
   ///
   /// The write queue is DISCARDED, not retained as on sign-out: the retention

@@ -57,19 +57,5 @@ Future<void> showServerUrlDialog(BuildContext context, WidgetRef ref) async {
     },
   );
 
-  if (result != null) {
-    final previous = ref.read(apiBaseProvider);
-    await ref.read(tokenStorageProvider).setBaseUrl(result);
-    ref.read(apiBaseProvider.notifier).state = result;
-
-    // Tokens are stored under a bare key with no origin component, and onRequest
-    // attaches them unconditionally — so pointing the app at a different host used
-    // to hand that host the previous server's 30-day access token, and its 90-day
-    // refresh token on the 401 that followed. Neither is revocable server-side.
-    // Signing out on an origin change keeps credentials with the server that
-    // issued them.
-    if (previous != result) {
-      await ref.read(authControllerProvider.notifier).logout();
-    }
-  }
+  if (result != null) await ref.read(authControllerProvider.notifier).useServer(result);
 }

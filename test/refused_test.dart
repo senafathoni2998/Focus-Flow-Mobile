@@ -169,7 +169,7 @@ void main() {
       server.reachable = true;
       await app.read(queueFlusherProvider).flush(force: true);
       await until(() => unsent() == 0, 'all of it to go out');
-      expect(onServer('title'), <String>['First in line', 'Buy oat milk', 'Bring a bag']);
+      expect(onServer('title'), <String>['Buy oat milk', 'First in line', 'Bring a bag']);
     });
   }
 

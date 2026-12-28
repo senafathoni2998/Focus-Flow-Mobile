@@ -337,6 +337,51 @@ void main() {
     });
   });
 
+  group('the order of the line', () {
+    List<String> order(List<QueuedOp> ops) => inOrder(ops).map((QueuedOp o) => o.id).toList();
+
+    test('is the one in which things were done', () {
+      expect(order(<QueuedOp>[op(id: 'b', seq: 2), op(id: 'c', seq: 3, target: 'srv2'), op(id: 'a', seq: 1)]),
+          <String>['a', 'b', 'c']);
+    });
+
+    test('but nothing goes before what it needs', () {
+      // A task that was refused with its step, and has now been put in a newer list.
+      expect(
+        order(<QueuedOp>[
+          op(id: 'step', seq: 2, kind: OpKind.createTask, target: '', assigns: 'local_s', deps: <String>['local_t']),
+          op(id: 'task', seq: 1, kind: OpKind.createTask, target: '', assigns: 'local_t', deps: <String>['local_l']),
+          op(id: 'list', seq: 4, kind: OpKind.createList, target: '', assigns: 'local_l'),
+          op(id: 'other', seq: 3, target: 'srv9'),
+        ]),
+        <String>['other', 'list', 'task', 'step'],
+      );
+    });
+
+    test('nor before what was done to the same row earlier', () {
+      // Into a goal that has to wait for its own list, and out of it again.
+      expect(
+        order(<QueuedOp>[
+          op(id: 'in', seq: 2, deps: <String>['local_g']),
+          op(id: 'out', seq: 3),
+          op(id: 'list', seq: 4, kind: OpKind.createList, target: '', assigns: 'local_l'),
+          op(id: 'goal', seq: 1, kind: OpKind.createGoal, target: '', assigns: 'local_g', deps: <String>['local_l']),
+        ]),
+        <String>['list', 'goal', 'in', 'out'],
+      );
+    });
+
+    test('and nothing gets lost when two of them need each other', () {
+      expect(
+        order(<QueuedOp>[
+          op(id: 'b', seq: 2, target: '', assigns: 'local_b', deps: <String>['local_a']),
+          op(id: 'a', seq: 1, target: '', assigns: 'local_a', deps: <String>['local_b']),
+        ]),
+        <String>['a', 'b'],
+      );
+    });
+  });
+
   group('serialization', () {
     test('every field round-trips', () {
       final QueuedOp o = QueuedOp(

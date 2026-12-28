@@ -707,6 +707,23 @@ Set<String> cascadeFrom(List<QueuedOp> ops, String deadLocalId) {
   return doomed;
 }
 
+/// [ops] in the order in which they were made, except that nothing goes before what it
+/// needs. It is how something that was given up gets back into line: at the end of it,
+/// an old edit would undo a newer one of the same row.
+List<QueuedOp> inOrder(Iterable<QueuedOp> ops) {
+  final List<QueuedOp> left = ops.toList()
+    ..sort((QueuedOp a, QueuedOp b) => a.seq.compareTo(b.seq));
+  bool waitsFor(QueuedOp op, QueuedOp other) =>
+      op.deps.contains(other.assigns) ||
+      (op.target.isNotEmpty && op.target == other.target && op.seq > other.seq);
+  final List<QueuedOp> line = <QueuedOp>[];
+  while (left.isNotEmpty) {
+    final int next = left.indexWhere((QueuedOp op) => !left.any((QueuedOp o) => waitsFor(op, o)));
+    line.add(left.removeAt(next < 0 ? 0 : next));
+  }
+  return line;
+}
+
 /// What is left of [ops] once a row that exists only here is deleted, by the rules
 /// that the server has for one of its own. What was done to the row goes along, and
 /// so do the steps of a task. What only points at it stays, and lets go of it: a task

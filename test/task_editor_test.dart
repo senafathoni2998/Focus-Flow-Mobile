@@ -55,6 +55,15 @@ class _Lists extends ListsController {
   @override
   Future<void> load() async => become(lists);
   void become(List<TaskList> lists) => state = AsyncValue<List<TaskList>>.data(lists);
+  void fail() => state = AsyncValue<List<TaskList>>.error('Unauthorized', StackTrace.empty);
+}
+
+/// Only who is signed in.
+class _Queue implements QueueFlusher {
+  @override
+  String? account = 'u1';
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
 class _NoTags extends TagsController {
@@ -66,6 +75,7 @@ class _NoTags extends TagsController {
 void main() {
   late List<Map<String, dynamic>> saved;
   late _RecordingTasks tasks;
+  late _Queue queue;
   late ProviderContainer app;
 
   Future<void> open(
@@ -75,6 +85,7 @@ void main() {
     Widget? home,
   }) async {
     saved = <Map<String, dynamic>>[];
+    queue = _Queue();
     // Tall enough for the whole form: it is a lazy list, and a field that is off
     // screen does not exist yet.
     tester.view.physicalSize = const Size(800, 2400);
@@ -83,6 +94,7 @@ void main() {
 
     await tester.pumpWidget(ProviderScope(
       overrides: <Override>[
+        queueFlusherProvider.overrideWithValue(queue),
         tasksControllerProvider.overrideWith((Ref ref) => _RecordingTasks(ref, saved)),
         tagsControllerProvider.overrideWith((Ref ref) => _NoTags(ref)),
         listsControllerProvider.overrideWith((Ref ref) => _Lists(ref, lists)),
@@ -248,6 +260,20 @@ void main() {
         expect(titles(), <String>['Bring a bag', 'Ask the price', 'Buy milk']);
       });
 
+      for (final bool left in <bool>[true, false]) {
+        testWidgets('is not sent in the name of who signed in meanwhile (form left: $left)', (WidgetTester tester) async {
+          await addOneAndSaveWithTheNext(tester);
+          if (left) await tester.pageBack();
+          for (int i = 0; i < 3; i++) {
+            await tester.pump(const Duration(seconds: 1));
+          }
+          queue.account = 'u2';
+          tasks.answer!.complete();
+          await tester.pumpAndSettle();
+          expect(titles(), <String>['Bring a bag']);
+        });
+      }
+
       testWidgets('does not close the form when that one is refused', (WidgetTester tester) async {
         await addOneAndSaveWithTheNext(tester);
         tasks.unwanted = 'Bring a bag';
@@ -305,6 +331,31 @@ void main() {
       await tester.tap(find.byIcon(Icons.add).last);
       await tester.pumpAndSettle();
       expect(saved.single, isNot(contains('listId')));
+    });
+
+    testWidgets('is where a new task goes no more, when a saved view still names it', (WidgetTester tester) async {
+      await open(tester, home: const TasksScreen(), lists: <TaskList>[work]);
+      app.read(taskFilterProvider.notifier).state = const TaskFilter(listId: 'l9');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Inbox'), findsOneWidget);
+      await tester.enterText(field('Title'), 'Write the report');
+      await tester.tap(find.text('Create task'));
+      await tester.pumpAndSettle();
+      expect(saved.single, isNot(contains('listId')));
+    });
+
+    testWidgets('was made on this phone and given up since', (WidgetTester tester) async {
+      await open(tester, task: milk(listId: 'local_l9'), lists: <TaskList>[work]);
+      expect(await listsAfterSaving(tester), <Object?>[null, null]);
+    });
+
+    testWidgets('is not one of which nothing is known since the session expired', (WidgetTester tester) async {
+      await open(tester, task: milk(listId: 'l1'), lists: <TaskList>[work]);
+      (app.read(listsControllerProvider.notifier) as _Lists).fail();
+      await tester.pumpAndSettle();
+      expect(await listsAfterSaving(tester), <Object?>['l1', 'l1']);
     });
 
     testWidgets('is not one that this phone does not know yet', (WidgetTester tester) async {

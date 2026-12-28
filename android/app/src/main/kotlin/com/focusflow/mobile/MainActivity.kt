@@ -1,6 +1,7 @@
 package com.focusflow.mobile
 
 import android.content.Intent
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -19,9 +20,10 @@ import io.flutter.plugin.common.MethodChannel
  *    the text is held in [pendingSharedText] and Dart pulls it with
  *    `getInitialSharedText` once it is ready. Pushing at this point would go
  *    nowhere and the share would be silently lost.
- *  - ALREADY RUNNING: the activity is launchMode="singleTop", so the share
+ *  - ALREADY RUNNING: the activity is launchMode="singleTask", so the share
  *    arrives at [onNewIntent] and is pushed straight to Dart rather than
- *    starting a second copy of the app with its own empty state.
+ *    starting a second copy of the app. Two copies would keep their unsent
+ *    changes in the same file, each without the other's.
  */
 class MainActivity : FlutterActivity() {
 
@@ -31,6 +33,22 @@ class MainActivity : FlutterActivity() {
 
     /** Text that arrived before Dart was listening. Consumed exactly once. */
     private var pendingSharedText: String? = null
+
+    /** Dart has asked for the first share, so it hears the next one. */
+    private var dartListens = false
+
+    /**
+     * Opened again by Android, from the list of recent apps or after it had stopped
+     * the app in the background. The intent is still the one that opened it first, and
+     * what was shared then is a task by now.
+     */
+    private var openedAgain = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        openedAgain = savedInstanceState != null ||
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        super.onCreate(savedInstanceState)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -44,6 +62,7 @@ class MainActivity : FlutterActivity() {
                         // user already created.
                         val text = pendingSharedText
                         pendingSharedText = null
+                        dartListens = true
                         result.success(text)
                     }
                     else -> result.notImplemented()
@@ -71,7 +90,7 @@ class MainActivity : FlutterActivity() {
             }
 
         // The launch intent exists before Dart starts, so stash it now.
-        pendingSharedText = extractSharedText(intent)
+        if (!openedAgain) pendingSharedText = extractSharedText(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -81,11 +100,11 @@ class MainActivity : FlutterActivity() {
         setIntent(intent)
 
         val text = extractSharedText(intent) ?: return
-        val sink = channel
-        if (sink != null) {
-            sink.invokeMethod("sharedText", text)
+        if (dartListens) {
+            channel?.invokeMethod("sharedText", text)
         } else {
-            // Engine not attached yet — hold it rather than drop the share.
+            // Android had stopped the app and starts it again for this share. Dart will
+            // ask for it, as at a cold start.
             pendingSharedText = text
         }
     }

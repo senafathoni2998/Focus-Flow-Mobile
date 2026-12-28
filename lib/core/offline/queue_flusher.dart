@@ -222,7 +222,11 @@ class QueueFlusher {
     _doc = doc;
     _account = userId;
     _emit();
-    kick();
+    // The file says how long the first one waits, up to five minutes, and not what
+    // for. If the server never put it off it was for a signal, and there may be one now.
+    final bool putOff = doc.ops.isNotEmpty &&
+        doc.ops.first.serverAttempts + doc.ops.first.pendingAttempts > 0;
+    unawaited(flush(force: !putOff));
   }
 
   void pauseForAuth() {
@@ -231,11 +235,6 @@ class QueueFlusher {
     _timer?.cancel();
     _timer = null;
     _emit();
-  }
-
-  void resumeAfterSignIn() {
-    _pausedAuth = false;
-    kick();
   }
 
   /// Debounced trigger. Safe to call from anywhere, as often as you like.
@@ -325,10 +324,18 @@ class QueueFlusher {
       // and again, and all of them count once the row is put right.
       if (op.kind == OpKind.completeTask || isDeltaKind(op.kind)) {
         final String? why = refused.errorMessage;
-        throw ApiException(
-          'This is not on the server yet${why == null ? '' : ' ($why)'}. Open it and save it first.',
-        );
+        throw ApiException(refused.reason == DeadReason.orphaned
+            ? 'What this belongs to is not on the server yet. See "Unsent changes" in Settings.'
+            : 'This is not on the server yet${why == null ? '' : ' ($why)'}. Open it and save it first.');
       }
+    }
+    // Ticked twice in a row is ticked once. A tick that was given up does not show, and
+    // comes back with its row. Of a task that repeats, the second would finish the next
+    // occurrence too.
+    if (op.kind == OpKind.completeTask &&
+        _doc.ops.where((QueuedOp o) => o.target == op.target).lastOrNull?.kind == op.kind) {
+      kick();
+      return (outcome: SubmitOutcome.deferred, response: null);
     }
 
     if (_doc.ops.length >= kMaxPending) throw const QueueFullException();
@@ -430,7 +437,8 @@ class QueueFlusher {
         case OpOutcome.terminal:
           // Remove it WITHOUT dead-lettering. The user is looking at the editor
           // and gets the server's own message inline, exactly as before.
-          await _commit(_doc.copyWith(ops: _doc.ops.sublist(1)));
+          final int i = _indexOfSent(head);
+          if (i >= 0) await _commit(_doc.copyWith(ops: _without(i)));
           _state = FlushState.idle;
           throw ApiException(
             res.message ?? 'Could not save this change.',
@@ -443,7 +451,7 @@ class QueueFlusher {
           return (outcome: SubmitOutcome.deferred, response: null);
 
         case OpOutcome.retryTransport:
-          await _deferHeadForNetwork();
+          await _deferForNetwork(head);
           return (outcome: SubmitOutcome.deferred, response: null);
 
         case OpOutcome.retryServer:
@@ -590,7 +598,7 @@ class QueueFlusher {
           // would collect twenty identical failures and inflate twenty counters
           // for one cause. No budget is consumed: being offline is not a fault
           // of the write.
-          await _deferHeadForNetwork();
+          await _deferForNetwork(head);
           return;
 
         case OpOutcome.retryServer:
@@ -607,32 +615,31 @@ class QueueFlusher {
     }
   }
 
-  /// Push the head out to the next attempt without charging it anything.
+  /// Push [sent] out to the next attempt without charging it anything.
   ///
   /// The delay MUST be written to the op, not just held in a Timer. Without it
   /// `isDue` stays true, so the very next trigger — a resume, another enqueue,
   /// any successful GET — re-sends immediately, and a phone with no signal
   /// hammers a dead socket on every one of them.
-  Future<void> _deferHeadForNetwork() async {
+  Future<void> _deferForNetwork(QueuedOp sent) async {
     _state = FlushState.pausedOffline;
     final Duration wait = backoffFor(_offlineStreak);
     _offlineStreak++;
-    if (_doc.ops.isNotEmpty) {
-      final QueuedOp head = _doc.ops.first;
-      await _commit(_doc.copyWith(ops: <QueuedOp>[
-        head.copyWith(
-          // `attempts` still increments. It counts times this op was put ON THE
-          // WIRE, which is not the same as times it was charged a budget — and
-          // the difference matters: `submit` only drops a create together with its
-          // delete at attempts == 0, because after even an unanswered send the
-          // server may hold a row that only the delete can clean up. The two
-          // budget counters below are untouched, which is what "transport
-          // failures are free" actually means.
-          attempts: head.attempts + 1,
-          nextAtMs: _nowMs() + wait.inMilliseconds,
-        ),
-        ..._doc.ops.sublist(1),
-      ]));
+    final int i = _indexOfSent(sent);
+    if (i >= 0) {
+      final List<QueuedOp> ops = <QueuedOp>[..._doc.ops];
+      ops[i] = ops[i].copyWith(
+        // `attempts` still increments. It counts times this op was put ON THE
+        // WIRE, which is not the same as times it was charged a budget — and
+        // the difference matters: `submit` only drops a create together with its
+        // delete at attempts == 0, because after even an unanswered send the
+        // server may hold a row that only the delete can clean up. The two
+        // budget counters below are untouched, which is what "transport
+        // failures are free" actually means.
+        attempts: ops[i].attempts + 1,
+        nextAtMs: _nowMs() + wait.inMilliseconds,
+      );
+      await _commit(_doc.copyWith(ops: ops));
     }
     _state = FlushState.pausedOffline;
     _emit();
@@ -701,7 +708,12 @@ class QueueFlusher {
     // the end of that one would show the op gone while its list knew nothing yet,
     // and a deleted row came back for a moment. Were the app to stop right here,
     // the op is still in the file, to be sent again under the same key.
-    _doc = _doc.copyWith(ops: remaining.map(_rebased).toList(), idMap: idMap);
+    _doc = _doc.copyWith(
+      // Except an older edit, tried again while this one was on its way: it was not
+      // made on what this one made, and would undo it.
+      ops: remaining.map((QueuedOp o) => o.seq < head.seq ? o : _rebased(o)).toList(),
+      idMap: idMap,
+    );
     _emit();
     _emitSent(head, res);
     // ONE write commits both "the op is gone" and "its server id is known".
@@ -890,11 +902,9 @@ class QueueFlusher {
     final Set<String> waiting = _waitingFor(edit.target);
     await _commit(_inLineAgain(
       _doc.copyWith(
-        seq: _doc.seq + 1,
         ops: <QueuedOp>[
           ..._doc.ops,
-          createAgain(refused, <QueuedOp>[..._doc.dead.where(isEdit), edit])
-              .copyWith(seq: _doc.seq + 1),
+          createAgain(refused, <QueuedOp>[..._doc.dead.where(isEdit), edit]),
         ],
         dead: _doc.dead
             .where((QueuedOp o) => o.id != refused.id && !isEdit(o))
@@ -924,19 +934,21 @@ class QueueFlusher {
   Set<String> _waitingFor(String localId) =>
       cascadeFrom(<QueuedOp>[..._doc.dead, ..._doc.ops], localId);
 
-  /// [doc] with [waiting], which never went out for want of a row that was refused,
-  /// at the end of the line.
-  QueueDoc _inLineAgain(QueueDoc doc, Set<String> waiting) {
-    int seq = doc.seq;
-    bool waits(QueuedOp o) => waiting.contains(o.id);
+  /// [doc] with those of [ids] that were given up back in line.
+  QueueDoc _inLineAgain(QueueDoc doc, Set<String> ids) {
+    bool comesBack(QueuedOp o) => ids.contains(o.id);
+    final Iterable<QueuedOp> back = doc.dead.where(comesBack);
+    // An edit that goes out in spite of a conflict makes a version that nobody knows
+    // yet, so what was done to the same row later has to go out in spite of it, too.
+    bool follows(QueuedOp o) =>
+        back.any((QueuedOp b) => b.errorStatus == 409 && b.target == o.target);
     return doc.copyWith(
-      ops: <QueuedOp>[
-        ...doc.ops.where((QueuedOp o) => !waits(o)),
-        for (final QueuedOp o in <QueuedOp>[...doc.dead, ...doc.ops])
-          if (waits(o)) _revived(o, ++seq),
-      ],
-      seq: seq,
-      dead: doc.dead.where((QueuedOp o) => !waits(o)).toList(),
+      ops: inOrder(<QueuedOp>[
+        for (final QueuedOp o in doc.ops)
+          follows(o) ? o.copyWith(body: withoutPrecondition(o.body)) : o,
+        ...back.map(_revived),
+      ]),
+      dead: doc.dead.where((QueuedOp o) => !comesBack(o)).toList(),
     );
   }
 
@@ -946,14 +958,7 @@ class QueueFlusher {
   Future<void> retryDead(String opId) async {
     final QueuedOp? dead = _doc.dead.where((QueuedOp o) => o.id == opId).firstOrNull;
     if (dead == null) return;
-    await _commit(_inLineAgain(
-      _doc.copyWith(
-        seq: _doc.seq + 1,
-        ops: <QueuedOp>[..._doc.ops, _revived(dead, _doc.seq + 1)],
-        dead: _doc.dead.where((QueuedOp o) => o.id != opId).toList(),
-      ),
-      _waitingFor(dead.assigns ?? ''),
-    ));
+    await _commit(_inLineAgain(_doc, <String>{opId, ..._waitingFor(dead.assigns ?? '')}));
     kick();
   }
 
@@ -964,9 +969,9 @@ class QueueFlusher {
   /// keeps the lost-response protection. A 422 is different: it is thrown BEFORE
   /// the handler runs, so nothing was released and the key is still bound to the
   /// other body hash. Retrying with it would 422 forever.
-  QueuedOp _revived(QueuedOp dead, int seq) => QueuedOp(
+  QueuedOp _revived(QueuedOp dead) => QueuedOp(
       id: dead.id,
-      seq: seq,
+      seq: dead.seq, // its place in line, see inOrder
       kind: dead.kind,
       target: dead.target,
       assigns: dead.assigns,

@@ -33,7 +33,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
@@ -60,9 +60,10 @@
                  need a decision (one task or many? which title?) and guessing
                  wrong creates junk the user then has to clean up.
 
-                 The activity is launchMode="singleTop", so a share into a
-                 running app arrives at onNewIntent rather than starting a second
-                 copy with its own empty state. -->
+                 The activity is launchMode="singleTask", so a share into a
+                 running app arrives at onNewIntent. With "singleTop" it did not:
+                 Chrome started a second copy, and the two overwrote each other's
+                 file of unsent changes. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
                 <category android:name="android.intent.category.DEFAULT"/>

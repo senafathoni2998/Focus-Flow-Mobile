@@ -226,7 +226,15 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
                 ),
               ),
             ),
-          Expanded(child: IndexedStack(index: _index, children: _screens)),
+          Expanded(
+            child: Builder(
+              builder: (context) => MediaQuery.removePadding(
+                context: context,
+                removeTop: showBanner, // which has made room for the status bar already
+                child: IndexedStack(index: _index, children: _screens),
+              ),
+            ),
+          ),
         ],
       ),
       bottomNavigationBar: NavigationBar(

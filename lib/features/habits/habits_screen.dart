@@ -27,6 +27,7 @@ class HabitsScreen extends ConsumerWidget {
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const HabitEditorScreen()),
         ),
+        tooltip: 'New habit',
         child: const Icon(Icons.add),
       ),
       body: state.when(

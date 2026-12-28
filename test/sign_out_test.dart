@@ -136,6 +136,18 @@ void main() {
       });
     }
 
+    test('does not bring back the token that signing out has just thrown away', () async {
+      server.expired.add('u1');
+      final void Function() release = server.hold('/auth/refresh');
+      unawaited(app.read(tasksControllerProvider.notifier).refresh());
+      await until(() => server.asked.last == 'POST /auth/refresh', 'the question for a new token');
+      await app.read(tokenStorageProvider).clearTokens(); // the first thing that signing out does
+      release();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(await app.read(tokenStorageProvider).getAccessToken(), isNull);
+    });
+
     test('does not sign them in again', () async {
       server.reachable = false;
       final App offline = await App.open(server, await emptyDisk());
@@ -148,6 +160,21 @@ void main() {
       release();
       await who;
       expect(offline.read(authControllerProvider).isAuthenticated, isFalse);
+    });
+
+    test('does not put their name on the account of the next one', () async {
+      server.reachable = false;
+      final App offline = await App.open(server, await emptyDisk());
+      server.reachable = true;
+      final AuthController auth = offline.read(authControllerProvider.notifier);
+      final void Function() release = server.hold('/auth/me');
+      final Future<void> who = auth.refreshUser();
+      await until(() => server.asked.last == 'GET /auth/me', 'the question');
+      await auth.logout();
+      await auth.login('u2', 'secret');
+      release();
+      await who;
+      expect(offline.read(authControllerProvider).user?.email, 'u2');
     });
   });
 

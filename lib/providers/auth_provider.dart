@@ -215,11 +215,12 @@ class AuthController extends StateNotifier<AuthState> {
   /// at cold start (502, not 401) left `user: null` for the whole process: Settings
   /// showed "FocusFlow user" with a blank email and the dashboard greeted "Hi 👋".
   Future<void> refreshUser() async {
-    if (state.status != AuthStatus.authenticated || state.user != null) return;
+    final asked = state;
+    if (asked.status != AuthStatus.authenticated || asked.user != null) return;
     try {
       final user = await _ref.read(authRepositoryProvider).me();
-      // Not if they signed out meanwhile.
-      if (mounted && state.isAuthenticated) {
+      // Not if they signed out meanwhile, whoever has signed in since.
+      if (mounted && identical(state, asked)) {
         state = AuthState(status: AuthStatus.authenticated, user: user);
       }
     } catch (_) {

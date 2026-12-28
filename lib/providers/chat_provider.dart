@@ -58,7 +58,8 @@ class ChatController extends StateNotifier<List<ChatMessage>> {
     _sending = false; // before the new state, which has the send button drawn again
     // In place of the one that was pending, if the conversation wasn't cleared.
     state = [for (final m in state) m.pending ? answer : m];
-    if (_mutatingTools.contains(tool)) await _refreshTouched();
+    // Without an answer it may have done something all the same.
+    if (answer.failed || _mutatingTools.contains(tool)) await _refreshTouched();
   }
 
   Future<void> _refreshTouched() async {

@@ -5,6 +5,7 @@ import '../../core/constants.dart';
 import '../../core/date_format.dart';
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
+import '../../providers/lists_provider.dart';
 import '../../providers/tags_provider.dart';
 import '../../core/offline/queue_flusher.dart';
 import '../../core/offline/queue_op.dart';
@@ -64,6 +65,9 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     _recurrence = t?.recurrence?.freq;
     _tags.addAll((t?.tags ?? []).map((e) => e.name));
     _reminders.addAll((t?.reminders ?? []).map((e) => e.triggerAt));
+    final queue = ref.read(queueFlusherProvider);
+    final account = queue.account;
+    _stillMine = () => queue.account == account;
   }
 
   @override
@@ -116,11 +120,13 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   final Set<String> _listsSeen = {};
 
   /// Where a task of the list [id] goes. A list that is gone shows as Inbox, so that
-  /// is where. One that this phone has not heard of yet shows as Inbox too.
+  /// is where. So does one that this phone has not heard of yet, but a task that is in
+  /// it already stays there.
   String? _listFor(String? id) {
     final current = _current(id);
-    final gone = !ref.read(allListsProvider).any((l) => l.id == current) &&
-        (_listsSeen.contains(current) || isLocalId(current ?? ''));
+    if (current == null || ref.read(allListsProvider).any((l) => l.id == current)) return current;
+    final gone = isLocalId(current) ||
+        ref.read(listsControllerProvider).hasValue && (!_isEdit || _listsSeen.contains(current));
     return gone ? null : current;
   }
 
@@ -138,9 +144,14 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     return added;
   }
 
+  /// Whether who opened this form is still signed in. It can be left, and saved all
+  /// the same, while a step is on its way.
+  late final bool Function() _stillMine;
+
   Future<bool> _sendStep(String title, String? listId, Future<bool> before) async {
     final tasks = ref.read(tasksControllerProvider.notifier); // this form may be gone by then
     final othersAdded = await before;
+    if (!_stillMine()) return false;
     try {
       final outcome = await tasks.create({
         'title': title,
@@ -182,6 +193,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
         do {
           if (!await _addStep(listId) && mounted) return;
         } while (mounted && _stepInput.text.trim().isNotEmpty); // typed meanwhile
+        if (!_stillMine()) return;
         outcome = await ctrl.update(widget.task!.id, {
           'title': title,
           'description': _desc.text.trim().isEmpty ? null : _desc.text.trim(),

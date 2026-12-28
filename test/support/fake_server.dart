@@ -147,7 +147,7 @@ class FakeServer {
     );
 
     await _held.remove(path)?.future;
-    if (!reachable) return _hangUp(r);
+    if (!reachable || cut.contains(path)) return _hangUp(r);
     r.response
       ..statusCode = answer.$1
       ..headers.contentType = ContentType.json

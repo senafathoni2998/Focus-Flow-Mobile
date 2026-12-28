@@ -216,6 +216,44 @@ void main() {
     expect(find.text('Water the plants'), findsOneWidget);
   });
 
+  testWidgets('leaves room for the status bar once, also under the line about being offline',
+      (WidgetTester tester) async {
+    tester.view.padding = const FakeViewPadding(top: 90);
+    addTearDown(tester.view.reset);
+    final double room = 90 / tester.view.devicePixelRatio;
+    final _LateKeystore keystore = _LateKeystore(token: 'bearer');
+    await launch(tester, keystore);
+    keystore.ready.complete();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.getSize(find.byType(AppBar).first).height, kToolbarHeight + room);
+
+    keystore.locked = true; // keeps the change below on the phone
+    unawaited(ProviderScope.containerOf(tester.element(find.byType(HomeShell)))
+        .read(tasksControllerProvider.notifier)
+        .update('t2', <String, dynamic>{'title': 'Call the bank'}));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.text('Offline — 1 change waiting'), findsOneWidget);
+    expect(tester.getSize(find.byType(AppBar).first).height, kToolbarHeight);
+  });
+
+  testWidgets('the add buttons say what they add', (WidgetTester tester) async {
+    final _LateKeystore keystore = _LateKeystore(token: 'bearer');
+    await launch(tester, keystore);
+    keystore.ready.complete();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.byTooltip('New task'), findsOneWidget);
+    await tester.tap(find.text('Habits'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byTooltip('New habit'), findsOneWidget);
+    await tester.tap(find.text('Goals'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byTooltip('New goal'), findsOneWidget);
+  });
+
   group('back in front', () {
     late _LateKeystore keystore;
 

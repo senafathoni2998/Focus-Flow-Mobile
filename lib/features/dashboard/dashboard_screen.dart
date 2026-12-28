@@ -35,25 +35,38 @@ class DashboardScreen extends ConsumerWidget {
                 style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
               ),
               const SizedBox(height: 20),
-              GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 1.5,
-                children: [
+              // Each row as high as the text in it, which can be set to twice its size.
+              for (final (left, right) in [
+                (
                   _StatTile(label: 'Overdue', value: '${d.overdue}', icon: Icons.warning_amber_rounded, color: Colors.red),
                   _StatTile(label: 'Due today', value: '${d.dueToday}', icon: Icons.today, color: Colors.orange),
+                ),
+                (
                   _StatTile(label: 'To do', value: '${d.statusCount('todo')}', icon: Icons.radio_button_unchecked, color: Colors.blue),
                   _StatTile(label: 'In progress', value: '${d.statusCount('in-progress')}', icon: Icons.timelapse, color: Colors.indigo),
+                ),
+                (
                   _StatTile(label: 'Done today', value: '${d.completedToday}', icon: Icons.check_circle, color: Colors.green),
                   _StatTile(label: 'Done this week', value: '${d.completedThisWeek}', icon: Icons.event_available, color: Colors.teal),
+                ),
+                (
                   _StatTile(label: 'Focus (7d)', value: _hm(d.focusMinutesThisWeek), icon: Icons.timer, color: Colors.purple),
                   _StatTile(label: 'Active goals', value: '${d.activeGoals}', icon: Icons.flag, color: Colors.pink),
-                ],
-              ),
-              const SizedBox(height: 16),
+                ),
+              ]) ...[
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: left),
+                      const SizedBox(width: 12),
+                      Expanded(child: right),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              const SizedBox(height: 4),
               // Denominator is this week's completions plus the work still open —
               // NOT `d.total`, which counts every task ever created, so the bar
               // shrank forever as the archive grew and a productive week read as
@@ -96,10 +109,9 @@ class _StatTile extends StatelessWidget {
     return SoftCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(icon, color: color, size: 22),
-          const Spacer(),
+          const SizedBox(height: 12),
           Text(value, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
           Text(label, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
         ],

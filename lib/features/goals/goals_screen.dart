@@ -26,6 +26,7 @@ class GoalsScreen extends ConsumerWidget {
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const GoalEditorScreen()),
         ),
+        tooltip: 'New goal',
         child: const Icon(Icons.add),
       ),
       body: state.when(

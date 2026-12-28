@@ -209,6 +209,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(),
+        tooltip: 'New task',
         child: const Icon(Icons.add),
       ),
       body: async.when(

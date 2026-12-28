@@ -178,7 +178,6 @@ class ApiClient {
   }
 
   Future<_RefreshOutcome> _refreshOnce() async {
-    final account = _account;
     final refresh = await storage.getRefreshToken();
     if (refresh == null || refresh.isEmpty) return _RefreshOutcome.authFailed;
     try {
@@ -194,7 +193,7 @@ class ApiClient {
       if (access == null || newRefresh == null) return _RefreshOutcome.authFailed;
       // Signed out meanwhile. This would sign them in again, in the place of
       // whoever has signed in since.
-      if (_account != account) return _RefreshOutcome.networkError;
+      if (await storage.getRefreshToken() != refresh) return _RefreshOutcome.networkError;
       await storage.saveTokens(access: access, refresh: newRefresh);
       return _RefreshOutcome.refreshed;
     } on DioException catch (err) {
@@ -290,17 +289,20 @@ class ApiClient {
         e.type == DioExceptionType.unknown;
   }
 
+  /// [patience]: how long to wait for an answer, for what takes the server longer.
   Future<dynamic> postJson(
     String path, {
     Object? body,
     bool skipAuth = false,
     String? idempotencyKey,
+    Duration? patience,
   }) async {
     try {
       final r = await _dio.post<dynamic>(
         path,
         data: body,
         options: Options(
+          receiveTimeout: patience,
           extra: skipAuth ? {'skipAuth': true} : null,
           headers: idempotencyKey == null
               ? null

@@ -16,6 +16,14 @@ class TagRepository {
         'tags': rows.map((Tag t) => t.toJson()).toList(),
       });
 
+  Future<Tag> update(String id, {String? name, String? color}) async {
+    final data = await _api.patchJson('/tags/$id', body: {
+      if (name != null) 'name': name,
+      if (color != null) 'color': color,
+    });
+    return Tag.fromJson(asMap(asMap(data)['tag']));
+  }
+
   Future<void> delete(String id) async {
     await _api.deleteJson('/tags/$id');
   }

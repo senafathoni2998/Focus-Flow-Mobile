@@ -80,6 +80,12 @@ class FakeServer {
   /// `trashId`.
   bool old = false;
 
+  /// What each account has set. None of it on an [old] server.
+  final Map<String, Row> settings = <String, Row>{};
+
+  /// What `GET /analytics` says of today.
+  int focusToday = 0;
+
   /// What was deleted, by trash id: the task and its steps.
   final Map<String, List<Row>> _trash = <String, List<Row>>{};
 
@@ -196,7 +202,33 @@ class FakeServer {
     }
     if (expired.contains(account)) return (401, <String, dynamic>{'error': 'Unauthorized'});
     if (path == '/auth/me') {
-      return (200, <String, dynamic>{'user': <String, dynamic>{'id': account, 'email': account}});
+      if (method == 'PATCH') {
+        if (old) return (405, null);
+        settings[account] = <String, dynamic>{...?settings[account], ...body};
+      }
+      return (200, <String, dynamic>{
+        'user': <String, dynamic>{
+          'id': account,
+          'email': account,
+          if (!old) ...<String, dynamic>{
+            'focusMin': 25,
+            'shortBreakMin': 5,
+            'longBreakMin': 15,
+            'focusGoalMin': null,
+            ...?settings[account],
+          },
+        },
+      });
+    }
+    if (path == '/analytics') {
+      return (200, <String, dynamic>{
+        'tasks': <String, dynamic>{'total': 0, 'byStatus': <String, dynamic>{}},
+        'focusMinutesThisWeek': focusToday,
+        if (!old) ...<String, dynamic>{
+          'focusMinutesToday': focusToday,
+          'focusGoalMin': settings[account]?['focusGoalMin'],
+        },
+      });
     }
     if (path == '/reminders/due') {
       return (200, <String, dynamic>{'reminders': rows('reminders', account: account).toList()});
@@ -353,12 +385,25 @@ class FakeServer {
       );
       return (200, ticked ? written(parts[1]) : <String, dynamic>{'success': true});
     }
+    if (collection == 'tags' &&
+        rows('tags', account: account).any((Row t) => t['id'] != parts[1] && t['name'] == body['name'])) {
+      return (409, <String, dynamic>{'error': 'You already have a tag with that name'});
+    }
     // PATCH /tasks/:id
     final Object? expected = body['expectedUpdatedAt'];
     if (expected != null && (existing['updatedAt'] as String).compareTo(expected as String) > 0) {
       return (409, <String, dynamic>{'error': 'This task was changed somewhere else'});
     }
     put(collection, <String, dynamic>{...body, 'id': parts[1]}, account: account);
+    // A task names its tags as they are now, without counting as changed for it.
+    if (collection == 'tags') {
+      for (final Row task in rows('tasks', account: account)) {
+        task['tags'] = <Row>[
+          for (final Row t in ((task['tags'] as List<dynamic>?) ?? const <dynamic>[]).cast<Row>())
+            t['id'] == parts[1] ? <String, dynamic>{...t, ...body} : t,
+        ];
+      }
+    }
     return (200, written(parts[1]));
   }
 

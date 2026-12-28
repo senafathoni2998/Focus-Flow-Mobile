@@ -10,6 +10,7 @@ import '../../providers/tasks_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
 import '../focus/focus_screen.dart';
+import '../search/search_screen.dart';
 import 'calendar_view.dart';
 import 'matrix_view.dart';
 import 'quick_add_sheet.dart';
@@ -105,7 +106,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 controller: _searchCtrl,
                 autofocus: true,
                 decoration: const InputDecoration(
-                    hintText: 'Search tasks…', border: InputBorder.none),
+                    hintText: 'Filter this view…', border: InputBorder.none),
                 onChanged: (v) =>
                     ref.read(taskFilterProvider.notifier).state = filter.copyWith(search: v),
               )
@@ -121,32 +122,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               },
             )
           else ...[
-            PopupMenuButton<TaskView>(
-              tooltip: 'View',
-              icon: Icon(switch (_view) {
-                TaskView.list => Icons.view_list_outlined,
-                TaskView.calendar => Icons.calendar_month_outlined,
-                TaskView.matrix => Icons.grid_view_outlined,
-              }),
-              onSelected: (v) => setState(() => _view = v),
-              itemBuilder: (_) => [
-                for (final entry in const {
-                  TaskView.list: ('List', Icons.view_list_outlined),
-                  TaskView.calendar: ('Calendar', Icons.calendar_month_outlined),
-                  TaskView.matrix: ('Matrix', Icons.grid_view_outlined),
-                }.entries)
-                  PopupMenuItem(
-                    value: entry.key,
-                    child: Row(
-                      children: [
-                        Icon(_view == entry.key ? Icons.check : entry.value.$2, size: 18),
-                        const SizedBox(width: 8),
-                        Text(entry.value.$1),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
+            SearchScreen.button(context),
             // Entry point for the pomodoro timer. It lives here rather than as a
             // sixth bottom-nav destination — five is already the Material maximum
             // and six labels crowd a 360dp screen — and this is where the intent
@@ -163,7 +139,11 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             PopupMenuButton<String>(
               tooltip: 'More options',
               onSelected: (v) {
-                if (v == 'search') {
+                if (v.startsWith('view:')) {
+                  setState(() => _view = TaskView.values.byName(v.substring(5)));
+                  return;
+                }
+                if (v == 'filter') {
                   setState(() => _searching = true);
                   return;
                 }
@@ -172,7 +152,15 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                     : filter.copyWith(sort: v);
               },
               itemBuilder: (_) => [
-                _menuItem('search', Icons.search, 'Search'),
+                for (final (TaskView view, String label, IconData icon) in const [
+                  (TaskView.list, 'List', Icons.view_list_outlined),
+                  (TaskView.calendar, 'Calendar', Icons.calendar_month_outlined),
+                  (TaskView.matrix, 'Matrix', Icons.grid_view_outlined),
+                ])
+                  _menuItem('view:${view.name}', _view == view ? Icons.check : icon, label),
+                const PopupMenuDivider(),
+                // Narrows what is shown, where Search looks everywhere.
+                _menuItem('filter', Icons.filter_list, 'Filter this view'),
                 _menuItem(
                   'completed',
                   filter.showCompleted ? Icons.visibility : Icons.visibility_off,

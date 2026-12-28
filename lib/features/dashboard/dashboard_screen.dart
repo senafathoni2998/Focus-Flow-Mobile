@@ -5,6 +5,8 @@ import '../../models/dashboard.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/dashboard_provider.dart';
 import '../../widgets/common.dart';
+import '../../widgets/focus_today.dart';
+import '../search/search_screen.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -15,7 +17,7 @@ class DashboardScreen extends ConsumerWidget {
     final user = ref.watch(authControllerProvider).user;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Overview')),
+      appBar: AppBar(title: const Text('Overview'), actions: [SearchScreen.button(context)]),
       body: state.when(
         loading: () => const LoadingCenter(),
         error: (e, _) => ErrorRetry(
@@ -35,6 +37,7 @@ class DashboardScreen extends ConsumerWidget {
                 style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
               ),
               const SizedBox(height: 20),
+              const FocusToday(),
               // Each row as high as the text in it, which can be set to twice its size.
               for (final (left, right) in [
                 (

@@ -69,3 +69,7 @@ final sessionRepositoryProvider = Provider((ref) => SessionRepository(ref.watch(
 final savedFilterRepositoryProvider = Provider((ref) => SavedFilterRepository(ref.watch(apiClientProvider)));
 final chatRepositoryProvider = Provider((ref) => ChatRepository(ref.watch(apiClientProvider)));
 final syncRepositoryProvider = Provider((ref) => SyncRepository(ref.watch(apiClientProvider)));
+
+/// The tab of the home screen that is shown. A provider so that a search hit can
+/// lead back to the tasks.
+final shellTabProvider = StateProvider<int>((ref) => 0);

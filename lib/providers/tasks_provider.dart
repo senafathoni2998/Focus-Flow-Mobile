@@ -69,6 +69,21 @@ class TasksController extends ServerListController<Task> {
     });
   }
 
+  /// [tag] as it is now, on every task here that has it.
+  Future<void> retag(Tag tag) async {
+    await fold((List<Task> rows) {
+      for (final (int i, Task t) in rows.indexed.toList()) {
+        if (!t.tags.any((Tag had) => had.id == tag.id)) continue;
+        rows[i] = Task.fromJson(<String, dynamic>{
+          ...t.toJson(),
+          'tags': <Map<String, dynamic>>[
+            for (final Tag had in t.tags) (had.id == tag.id ? tag : had).toJson(),
+          ],
+        });
+      }
+    });
+  }
+
   /// The version of a task that [row] was made from, if all that is new about it is
   /// whether it is done. Null when there is more: somebody else was there first, or
   /// a repeating task has moved on to its next date.

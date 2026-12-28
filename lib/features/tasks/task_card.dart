@@ -133,7 +133,10 @@ class TaskCard extends StatelessWidget {
                                     ? scheme.primary
                                     : scheme.onSurfaceVariant),
                           for (final tag in task.tags.take(3))
-                            _MetaChip(icon: Icons.label_outline, label: tag.name, color: scheme.tertiary),
+                            _MetaChip(
+                                icon: Icons.label_outline,
+                                label: tag.name,
+                                color: tag.color == null ? scheme.tertiary : semanticColor(tag.color)),
                         ],
                       ),
                     ],

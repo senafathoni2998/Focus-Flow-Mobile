@@ -29,6 +29,13 @@ class AuthRepository {
     return User.fromJson(asMap(asMap(data)['user']));
   }
 
+  /// PATCH /auth/me. Answers like [me]; [keepCopy] stores it for later.
+  Future<Map<String, dynamic>> updateMe(Map<String, dynamic> body) async =>
+      asMap(await _api.patchJson('/auth/me', body: body));
+
+  /// Replace what [me] falls back to when there is no signal.
+  Future<void> keepCopy(Map<String, dynamic> me) => _api.saveCopy('/auth/me', me);
+
   /// DELETE /auth/me — the account and everything it owns.
   ///
   /// The password is sent again on purpose: a bearer token alone, on a phone

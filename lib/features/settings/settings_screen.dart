@@ -8,6 +8,7 @@ import '../../providers/write_queue_provider.dart';
 import '../../widgets/server_url_dialog.dart';
 import 'unsent_changes_screen.dart';
 import '../archived/archived_screen.dart';
+import 'focus_settings_section.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -28,6 +29,10 @@ class SettingsScreen extends ConsumerWidget {
             title: Text(user?.name?.isNotEmpty == true ? user!.name! : 'FocusFlow user'),
             subtitle: Text(user?.email ?? ''),
           ),
+          const Divider(),
+          _SectionHeader('Focus timer'),
+          // What was typed belongs to the account it was typed in.
+          FocusSettingsSection(key: ValueKey<String?>(user?.id)),
           const Divider(),
           _SectionHeader('Data'),
           ListTile(

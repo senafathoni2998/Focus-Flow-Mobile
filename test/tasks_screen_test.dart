@@ -88,10 +88,10 @@ void main() {
     });
   }
 
-  testWidgets('the timer and the views are one tap away', (WidgetTester tester) async {
+  testWidgets('search and the timer are one tap away', (WidgetTester tester) async {
     await show(tester);
     expect(find.byTooltip('Focus timer'), findsOneWidget);
-    expect(find.byTooltip('View'), findsOneWidget);
+    expect(find.byTooltip('Search'), findsOneWidget);
   });
 
   testWidgets('the rest is in the menu', (WidgetTester tester) async {
@@ -106,7 +106,12 @@ void main() {
     await choose(tester, kSortOptions[other]!);
     expect(filter().sort, other);
 
-    await choose(tester, 'Search');
+    await choose(tester, 'Calendar');
+    expect(find.byTooltip('Next month'), findsOneWidget);
+    await choose(tester, 'List');
+    expect(find.byTooltip('Next month'), findsNothing);
+
+    await choose(tester, 'Filter this view');
     await tester.enterText(find.byType(TextField), 'milk');
     expect(filter().search, 'milk');
   });

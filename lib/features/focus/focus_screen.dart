@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../providers/auth_provider.dart';
+import '../../providers/dashboard_provider.dart';
 import '../../providers/session_provider.dart';
+import '../../widgets/focus_today.dart';
 import '../../providers/filter_provider.dart';
 
 /// Pomodoro timer.
@@ -9,8 +12,24 @@ import '../../providers/filter_provider.dart';
 /// The whole /sessions API was already built and tested but had no mobile UI, so
 /// a phone-only user saw a permanent "Focus (7d) = 0m" and every task's tracked
 /// time stayed at zero — both are derived solely from FocusSession rows.
-class FocusScreen extends ConsumerWidget {
+class FocusScreen extends ConsumerStatefulWidget {
   const FocusScreen({super.key});
+
+  @override
+  ConsumerState<FocusScreen> createState() => _FocusScreenState();
+}
+
+class _FocusScreenState extends ConsumerState<FocusScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // Both may have changed elsewhere: today's focus, and how long sessions are.
+    Future<void>.microtask(() {
+      if (!mounted) return;
+      ref.read(dashboardControllerProvider.notifier).refresh();
+      ref.read(authControllerProvider.notifier).refreshUser();
+    });
+  }
 
   static String _mmss(Duration d) {
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
@@ -19,7 +38,7 @@ class FocusScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final s = ref.watch(focusControllerProvider);
     final ctrl = ref.read(focusControllerProvider.notifier);
@@ -39,8 +58,8 @@ class FocusScreen extends ConsumerWidget {
         children: [
           SegmentedButton<String>(
             segments: [
-              for (final e in kFocusDurations.entries)
-                ButtonSegment(value: e.key, label: Text(kFocusLabels[e.key] ?? e.key)),
+              for (final e in kFocusLabels.entries)
+                ButtonSegment(value: e.key, label: Text(e.value)),
             ],
             selected: {s.type},
             // Changing type mid-session would orphan the running row, so it is
@@ -156,6 +175,7 @@ class FocusScreen extends ConsumerWidget {
           ],
 
           const SizedBox(height: 28),
+          const FocusToday(),
           Text('Last 7 days', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           ref.watch(recentSessionsProvider).when(

@@ -246,7 +246,7 @@ void main() {
   testWidgets('the calendar and the matrix swipe too', (WidgetTester tester) async {
     await show(tester);
     for (final IconData view in <IconData>[Icons.grid_view_outlined, Icons.calendar_month_outlined]) {
-      await tester.tap(find.byTooltip('View'));
+      await tester.tap(find.byTooltip('More options'));
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(view).last);
       await tester.pumpAndSettle();

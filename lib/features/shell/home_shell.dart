@@ -32,8 +32,6 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserver {
-  int _index = 0;
-
   /// Whether the app has been off the screen. A permission dialog or the
   /// notification shade passing over it also ends in `resumed`, and is not that.
   bool _wasAway = false;
@@ -82,11 +80,14 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     unawaited(ref.read(serverPullProvider).pull());
     // Check-ins made elsewhere, the percent of a goal counted from its tasks and
     // the figures on Stats never show up as a change, so those tabs load again.
-    if (_index != 0) _refresh(_index);
+    // Nor do settings changed on the web.
+    final int tab = ref.read(shellTabProvider);
+    if (tab != 4) ref.read(authControllerProvider.notifier).refreshUser();
+    if (tab != 0) _refresh(tab);
   }
 
   void _onSelect(int i) {
-    setState(() => _index = i);
+    ref.read(shellTabProvider.notifier).state = i;
     _refresh(i);
   }
 
@@ -116,6 +117,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
         break;
       case 3:
         ref.read(dashboardControllerProvider.notifier).refresh();
+        ref.read(authControllerProvider.notifier).refreshUser();
         break;
     }
   }
@@ -157,6 +159,8 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     // ...and this covers the cold start, where the share was already waiting
     // before this widget existed.
     _consumePendingShare();
+
+    final int index = ref.watch(shellTabProvider);
 
     // Showing data read from disk because the server was unreachable. Said out
     // loud: a screen that looks completely normal while being hours stale is the
@@ -231,14 +235,14 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
               builder: (context) => MediaQuery.removePadding(
                 context: context,
                 removeTop: showBanner, // which has made room for the status bar already
-                child: IndexedStack(index: _index, children: _screens),
+                child: IndexedStack(index: index, children: _screens),
               ),
             ),
           ),
         ],
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
+        selectedIndex: index,
         onDestinationSelected: _onSelect,
         destinations: const [
           NavigationDestination(

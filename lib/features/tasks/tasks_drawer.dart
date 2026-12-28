@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/api_exception.dart';
 import '../../core/offline/queue_flusher.dart';
+import '../../models/task.dart';
+import '../../models/task_list.dart';
+import 'name_dialog.dart';
 import '../../core/offline/queue_op.dart';
 
 import '../../core/constants.dart';
@@ -83,24 +87,12 @@ class TasksDrawer extends ConsumerWidget {
                 selected: filter.listId == l.id,
                 selectedTileColor: scheme.secondaryContainer,
                 onTap: () => setFilter(filter.copyWith(horizon: 'all', listId: l.id, tagId: null)),
-                onLongPress: () async {
-                  final ok = await confirmDialog(context,
-                      title: 'Delete list',
-                      message: 'Delete "${l.name}"? Its tasks move to the Inbox.');
-                  if (!ok) return;
-                  try {
-                    final outcome =
-                        await ref.read(listsControllerProvider.notifier).delete(l.id);
-                    if (outcome == SubmitOutcome.deferred && context.mounted) {
-                      showOfflineSaved(context);
-                    }
-                    if (filter.listId == l.id) {
-                      ref.read(taskFilterProvider.notifier).state = const TaskFilter();
-                    }
-                  } catch (e) {
-                    if (context.mounted) showError(context, e);
-                  }
-                },
+                trailing: IconButton(
+                  tooltip: 'Edit list ${l.name}',
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  onPressed: () => _editList(context, ref, l),
+                ),
+                onLongPress: () => _editList(context, ref, l),
               ),
             ListTile(
               dense: true,
@@ -175,21 +167,11 @@ class TasksDrawer extends ConsumerWidget {
                   children: [
                     for (final tag in tags)
                       GestureDetector(
-                        onLongPress: () async {
-                          final ok = await confirmDialog(context,
-                              title: 'Delete tag',
-                              message: 'Delete #${tag.name}? It will be removed from all tasks.');
-                          if (!ok) return;
-                          try {
-                            await ref.read(tagsControllerProvider.notifier).delete(tag.id);
-                            if (filter.tagId == tag.id) {
-                              ref.read(taskFilterProvider.notifier).state = const TaskFilter();
-                            }
-                          } catch (e) {
-                            if (context.mounted) showError(context, e);
-                          }
-                        },
+                        onLongPress: () => _editTag(context, ref, tag),
                         child: FilterChip(
+                          avatar: tag.color == null
+                              ? null
+                              : CircleAvatar(backgroundColor: semanticColor(tag.color)),
                           label: Text('#${tag.name}'),
                           selected: filter.tagId == tag.id,
                           onSelected: (_) => setFilter(
@@ -204,6 +186,59 @@ class TasksDrawer extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _editList(BuildContext context, WidgetRef ref, TaskList l) async {
+    final lists = ref.read(listsControllerProvider.notifier);
+    final bool delete = await showNameDialog(
+      context,
+      what: 'list',
+      name: l.name,
+      color: l.color,
+      save: (String? name, String? color) async {
+        if (isLocalId(l.id)) {
+          throw ApiException('This list has not been sent yet, so it cannot be changed.',
+              hadResponse: true);
+        }
+        await lists.update(l.id, name: name, color: color);
+      },
+    );
+    if (!delete || !context.mounted) return;
+    final ok = await confirmDialog(context,
+        title: 'Delete list', message: 'Delete "${l.name}"? Its tasks move to the Inbox.');
+    if (!ok) return;
+    try {
+      final outcome = await lists.delete(l.id);
+      if (outcome == SubmitOutcome.deferred && context.mounted) showOfflineSaved(context);
+      if (ref.read(taskFilterProvider).listId == l.id) {
+        ref.read(taskFilterProvider.notifier).state = const TaskFilter();
+      }
+    } catch (e) {
+      if (context.mounted) showError(context, e);
+    }
+  }
+
+  Future<void> _editTag(BuildContext context, WidgetRef ref, Tag tag) async {
+    final tags = ref.read(tagsControllerProvider.notifier);
+    final bool delete = await showNameDialog(
+      context,
+      what: 'tag',
+      name: tag.name,
+      color: tag.color,
+      save: (String? name, String? color) => tags.rename(tag.id, name: name, color: color),
+    );
+    if (!delete || !context.mounted) return;
+    final ok = await confirmDialog(context,
+        title: 'Delete tag', message: 'Delete #${tag.name}? It will be removed from all tasks.');
+    if (!ok) return;
+    try {
+      await tags.delete(tag.id);
+      if (ref.read(taskFilterProvider).tagId == tag.id) {
+        ref.read(taskFilterProvider.notifier).state = const TaskFilter();
+      }
+    } catch (e) {
+      if (context.mounted) showError(context, e);
+    }
   }
 
   Future<void> _createList(BuildContext context, WidgetRef ref) async {

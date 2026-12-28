@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/date_format.dart';
 import '../data/analytics_repository.dart';
 import '../models/dashboard.dart';
 import 'providers.dart';
+import 'today_provider.dart';
 
 class DashboardController extends StateNotifier<AsyncValue<DashboardSummary>> {
   DashboardController(this._ref) : super(const AsyncValue.loading()) {
@@ -19,7 +21,8 @@ class DashboardController extends StateNotifier<AsyncValue<DashboardSummary>> {
 
   Future<void> refresh() async {
     try {
-      final DashboardSummary summary = await _repo.dashboard();
+      final DashboardSummary summary =
+          await _repo.dashboard(Dates.ymd(_ref.read(clockProvider)()));
       if (mounted) state = AsyncValue.data(summary);
     } catch (e, st) {
       if (mounted) state = AsyncValue.error(e, st);

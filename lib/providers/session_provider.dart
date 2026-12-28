@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/focus_session.dart';
 import '../models/kept_focus.dart';
+import '../models/user.dart';
 import 'dashboard_provider.dart';
 import 'filter_provider.dart';
 import '../core/offline/queue_flusher.dart';
@@ -14,12 +15,8 @@ import 'write_queue_provider.dart';
 import 'tasks_provider.dart';
 import 'today_provider.dart';
 
-/// Planned lengths, in seconds — the same values the web PomodoroTimer uses.
-const kFocusDurations = <String, int>{
-  'pomodoro': 25 * 60,
-  'short-break': 5 * 60,
-  'long-break': 15 * 60,
-};
+/// What the account says. Set by the auth controller.
+final focusSettingsProvider = StateProvider<FocusSettings>((ref) => const FocusSettings());
 
 const kFocusLabels = <String, String>{
   'pomodoro': 'Focus',
@@ -38,7 +35,11 @@ class FocusState {
     this.remaining = const Duration(minutes: 25),
     this.busy = false,
     this.error,
+    this.lengths = const FocusSettings(),
   });
+
+  /// How long the next session of each kind will be.
+  final FocusSettings lengths;
 
   final FocusPhase phase;
   final String type;
@@ -48,7 +49,11 @@ class FocusState {
   final bool busy;
   final String? error;
 
-  int get plannedSeconds => kFocusDurations[type] ?? 25 * 60;
+  /// A session under way keeps the length it was started with.
+  int get plannedSeconds {
+    final int started = session?.duration ?? 0;
+    return started > 0 ? started : lengths.seconds(type);
+  }
 
   double get progress {
     final total = plannedSeconds;
@@ -68,8 +73,10 @@ class FocusState {
     bool? busy,
     String? error,
     bool clearError = false,
+    FocusSettings? lengths,
   }) =>
       FocusState(
+        lengths: lengths ?? this.lengths,
         phase: phase ?? this.phase,
         type: type ?? this.type,
         session: clearSession ? null : (session ?? this.session),
@@ -99,6 +106,14 @@ class FocusState {
 /// with it, and stayed "running" on the server.
 class FocusController extends StateNotifier<FocusState> {
   FocusController(this._ref) : super(const FocusState()) {
+    _ref.listen<FocusSettings>(focusSettingsProvider, (_, FocusSettings lengths) {
+      state = state.copyWith(
+        lengths: lengths,
+        remaining: state.phase == FocusPhase.idle
+            ? Duration(seconds: lengths.seconds(state.type))
+            : null,
+      );
+    }, fireImmediately: true);
     _ref.listen<KeptFocus?>(keptFocusProvider, (_, KeptFocus? kept) => _takeUp(kept),
         fireImmediately: true);
   }
@@ -118,6 +133,7 @@ class FocusController extends StateNotifier<FocusState> {
     _deadline = kept.endsAt;
     final bool running = kept.endsAt != null;
     state = FocusState(
+      lengths: state.lengths,
       phase: running ? FocusPhase.running : FocusPhase.paused,
       type: kept.session.type,
       session: kept.session,
@@ -164,7 +180,7 @@ class FocusController extends StateNotifier<FocusState> {
     if (state.phase != FocusPhase.idle) return; // stop first; no silent orphans
     state = state.copyWith(
       type: type,
-      remaining: Duration(seconds: kFocusDurations[type] ?? 25 * 60),
+      remaining: Duration(seconds: state.lengths.seconds(type)),
       clearError: true,
     );
   }
@@ -284,7 +300,7 @@ class FocusController extends StateNotifier<FocusState> {
     state = state.copyWith(
       phase: FocusPhase.idle,
       clearSession: true,
-      remaining: Duration(seconds: state.plannedSeconds),
+      remaining: Duration(seconds: state.lengths.seconds(state.type)),
     );
     if (id == null) return;
     // Before the op: with both on disk, a session that was stopped would come back.
@@ -315,7 +331,7 @@ class FocusController extends StateNotifier<FocusState> {
     state = state.copyWith(
       phase: FocusPhase.idle,
       clearSession: true,
-      remaining: Duration(seconds: state.plannedSeconds),
+      remaining: Duration(seconds: state.lengths.seconds(state.type)),
     );
     if (id == null) return;
     final sent = _queue.submit(QueuedOp(

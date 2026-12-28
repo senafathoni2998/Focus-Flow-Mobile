@@ -69,6 +69,11 @@ const Map<String, String> kRecurrenceLabels = {
 const List<String> kSemanticColors = ['primary', 'success', 'warning', 'danger'];
 
 Color semanticColor(String? key) {
+  // The web keeps the colour of a list or a tag as "#rrggbb".
+  final int? hex = key != null && key.length == 7 && key.startsWith('#')
+      ? int.tryParse(key.substring(1), radix: 16)
+      : null;
+  if (hex != null) return Color(0xFF000000 | hex);
   switch (key) {
     case 'success':
       return const Color(0xFF10B981); // emerald-500

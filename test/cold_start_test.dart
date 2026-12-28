@@ -419,7 +419,7 @@ void main() {
             ..devicePixelRatio = 1;
           addTearDown(tester.view.reset);
           await openAt(tester, DateTime(2026, 12, 31, 22));
-          await tester.tap(find.byTooltip('View'));
+          await tester.tap(find.byTooltip('More options'));
           await tester.pumpAndSettle();
           await tester.tap(find.byIcon(Icons.calendar_month_outlined).last);
           await tester.pumpAndSettle();

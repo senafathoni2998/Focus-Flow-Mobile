@@ -229,6 +229,10 @@ void main() {
     unawaited(flusher.flush());
     await pump();
     expect(disk.writes, hasLength(2));
+    expect(transport.sent, isEmpty); // not before it is written down that it goes out
+    disk.writes[1].complete();
+    await pump();
+    expect(disk.writes, hasLength(3));
     disk.writes.first.complete();
     await pump();
 
@@ -241,9 +245,9 @@ void main() {
     await flusher.submit(mkOp('a', assigns: 'local_a'));
     await flusher.submit(mkOp('b', assigns: 'local_b'));
     await flusher.submit(mkOp('c', assigns: 'local_c'));
-    await pump();
+    await settle();
     await flusher.flush(force: true);
-    await pump();
+    await settle();
 
     expect(transport.sent.map((ResolvedOp o) => o.key),
         <String>['key_a00000000', 'key_b00000000', 'key_c00000000']);
@@ -261,9 +265,9 @@ void main() {
     expect(first, SubmitOutcome.deferred);
     expect(flusher.pendingCount, 1);
 
-    await pump();
+    await settle();
     await flusher.flush(force: true);
-    await pump();
+    await settle();
 
     expect(transport.sent.length, 2);
     expect(transport.sent[0].key, transport.sent[1].key);
@@ -275,7 +279,7 @@ void main() {
     flusher = build(<TransportResult>[offline()]);
     await flusher.submit(mkOp('a', assigns: 'local_a'));
     await flusher.submit(mkOp('b', assigns: 'local_b'));
-    await pump();
+    await settle();
 
     // Only the head was tried: there is no network, so burning through the rest
     // would collect identical failures and inflate every counter for one cause.
@@ -290,9 +294,9 @@ void main() {
     flusher = build(<TransportResult>[offline()]);
     await flusher.submit(mkOp('a', assigns: 'local_a'));
     for (int i = 0; i < kServerBudget + kPendingBudget + 5; i++) {
-      await pump();
+      await settle();
     await flusher.flush(force: true);
-      await pump();
+      await settle();
     }
 
     expect(flusher.deadCount, 0);
@@ -316,7 +320,7 @@ void main() {
     flusher.kick();
     flusher.kick();
     await flusher.flush();
-    await pump();
+    await settle();
     expect(transport.sent.length, 1);
   });
 
@@ -324,9 +328,9 @@ void main() {
     flusher = build(<TransportResult>[http(500)]);
     await flusher.submit(mkOp('a', assigns: 'local_a'));
     for (int i = 0; i < kServerBudget + 2; i++) {
-      await pump();
+      await settle();
     await flusher.flush(force: true);
-      await pump();
+      await settle();
     }
 
     expect(transport.sent.length, kServerBudget);
@@ -341,9 +345,9 @@ void main() {
     flusher = build(<TransportResult>[http(409, retryAfter: 1)]);
     await flusher.submit(mkOp('a', assigns: 'local_a'));
     for (int i = 0; i < kPendingBudget + 2; i++) {
-      await pump();
+      await settle();
     await flusher.flush(force: true);
-      await pump();
+      await settle();
     }
 
     expect(transport.sent.length, kPendingBudget);
@@ -365,9 +369,9 @@ void main() {
     await flusher.submit(mkOp('a', assigns: 'local_a'));
     await flusher.submit(mkOp('b', kind: OpKind.updateTask, target: 'srv9', body: <String, dynamic>{'status': 'nope'}));
     await flusher.submit(mkOp('c', assigns: 'local_c'));
-    await pump();
+    await settle();
     await flusher.flush(force: true);
-    await pump();
+    await settle();
 
     expect(transport.sent.length, 4);
     expect(flusher.deadCount, 1);
@@ -394,9 +398,9 @@ void main() {
         body: <String, dynamic>{'title': 'sub', 'parentTaskId': 'local_a'}));
     await flusher.submit(mkOp('z', assigns: 'local_z'));
 
-    await pump();
+    await settle();
     await flusher.flush(force: true);
-    await pump();
+    await settle();
 
     // The create (twice — the offline attempt, then the 400) and the unrelated
     // op. The two dependents never went at all: three 404s and three baffling
@@ -426,9 +430,9 @@ void main() {
     await flusher.submit(mkOp('c',
         assigns: 'local_c', deps: <String>['local_a'], body: subBody));
 
-    await pump();
+    await settle();
     await flusher.flush(force: true);
-    await pump();
+    await settle();
 
     expect(transport.sent[2].path, '/tasks/srv1');
     expect(transport.sent[3].body!['parentTaskId'], 'srv1');
@@ -441,9 +445,9 @@ void main() {
   test('404 is success on a delete and terminal on anything else', () async {
     flusher = build(<TransportResult>[http(404)]);
     await flusher.submit(mkOp('d', kind: OpKind.deleteTask, target: 'srv1'));
-    await pump();
+    await settle();
     await flusher.flush(force: true);
-    await pump();
+    await settle();
     expect(flusher.pendingCount, 0);
     expect(flusher.deadCount, 0);
 
@@ -451,9 +455,9 @@ void main() {
     flusher = build(<TransportResult>[offline(), http(404)]);
     await flusher.submit(mkOp('p',
         kind: OpKind.updateTask, target: 'srv1', body: <String, dynamic>{'title': 'x'}));
-    await pump();
+    await settle();
     await flusher.flush(force: true);
-    await pump();
+    await settle();
     expect(flusher.deadCount, 1);
     expect(flusher.doc.dead.single.reason, DeadReason.rejected);
   });
@@ -461,19 +465,19 @@ void main() {
   test('a 401 pauses without charging the op, and resumes on the same key', () async {
     flusher = build(<TransportResult>[http(401), ok()]);
     await flusher.submit(mkOp('a', assigns: 'local_a'));
-    await pump();
+    await settle();
 
     expect(flusher.state, FlushState.pausedAuth);
     expect(flusher.pendingCount, 1);
     expect(flusher.doc.ops.single.attempts, 0);
 
     await flusher.submit(mkOp('b', assigns: 'local_b'));
-    await pump();
+    await settle();
     // Still paused: nothing more goes out until the session is back.
     expect(transport.sent.length, 1);
 
     await flusher.setScope('u1'); // signed in again
-    await pump();
+    await settle();
     expect(transport.sent.length, greaterThanOrEqualTo(2));
     expect(transport.sent[0].key, transport.sent[1].key);
   });
@@ -499,9 +503,9 @@ void main() {
 
     await flusher.submit(mkOp('a', assigns: 'local_a'));
     await flusher.submit(mkOp('b', assigns: 'local_b'));
-    await pump();
+    await settle();
     await flusher.flush(force: true);
-    await pump();
+    await settle();
 
     expect(transport.sent.length, lessThanOrEqualTo(1));
   });
@@ -509,20 +513,20 @@ void main() {
   test('an op that outlived the expiry window is dead-lettered', () async {
     flusher = build(<TransportResult>[ok()]);
     await flusher.submit(mkOp('a', assigns: 'local_a'));
-    await pump();
+    await settle();
     expect(flusher.pendingCount, 0);
 
     // A second op, then jump the clock past the window before it can go.
     flusher.dispose();
     flusher = build(<TransportResult>[offline()]);
     await flusher.submit(mkOp('b', assigns: 'local_b'));
-    await pump();
+    await settle();
     expect(flusher.pendingCount, 1);
 
     now += const Duration(days: kExpiryDays + 1).inMilliseconds;
-    await pump();
+    await settle();
     await flusher.flush(force: true);
-    await pump();
+    await settle();
 
     expect(flusher.deadCount, 1);
     expect(flusher.doc.dead.single.reason, DeadReason.expired);
@@ -564,7 +568,7 @@ void main() {
 
       expect((await flusher.submit(mkOp('b', assigns: 'local_b'))).outcome,
           SubmitOutcome.deferred);
-      await pump();
+      await settle();
       // Strict FIFO: b cannot jump ahead of a, and a is in backoff.
       expect(transport.sent.length, 1);
       expect(flusher.pendingCount, 2);
@@ -576,13 +580,13 @@ void main() {
       flusher = build(<TransportResult>[offline()]);
       await flusher.submit(mkOp('first', assigns: 'local_first'));
       await flusher.submit(mkOp('a', assigns: 'local_a'));
-      await pump();
+      await settle();
       expect(flusher.pendingCount, 2);
       expect(transport.sent.length, 1);
 
       await flusher.submit(mkOp('d',
           kind: OpKind.deleteTask, target: 'local_a', deps: <String>['local_a']));
-      await pump();
+      await settle();
 
       expect(flusher.pendingCount, 1);
       expect(flusher.doc.ops.single.assigns, 'local_first');
@@ -594,12 +598,12 @@ void main() {
       // that only the delete can clean up. Annihilating both would leak it.
       flusher = build(<TransportResult>[offline()]);
       await flusher.submit(mkOp('a', assigns: 'local_a'));
-      await pump();
+      await settle();
       expect(flusher.doc.ops.single.attempts, greaterThan(0));
 
       await flusher.submit(mkOp('d',
           kind: OpKind.deleteTask, target: 'local_a', deps: <String>['local_a']));
-      await pump();
+      await settle();
       expect(flusher.pendingCount, 2);
     });
 
@@ -622,9 +626,9 @@ void main() {
       // the retry, which a fresh key would throw away for nothing.
       flusher = build(<TransportResult>[offline(), http(400), offline()]);
       await flusher.submit(mkOp('a', assigns: 'local_a'));
-      await pump();
+      await settle();
     await flusher.flush(force: true);
-      await pump();
+      await settle();
 
       expect(flusher.deadCount, 1);
       final QueuedOp dead = flusher.doc.dead.single;
@@ -640,9 +644,9 @@ void main() {
       // and is still bound to the other body hash. The same key would 422 forever.
       flusher = build(<TransportResult>[offline(), http(422)]);
       await flusher.submit(mkOp('a', assigns: 'local_a'));
-      await pump();
+      await settle();
     await flusher.flush(force: true);
-      await pump();
+      await settle();
 
       expect(flusher.deadCount, 1);
       final QueuedOp dead = flusher.doc.dead.single;
@@ -668,9 +672,9 @@ void main() {
             'title': 'edited offline',
             kPreconditionKey: '2026-08-05T10:00:00.000Z',
           }));
-      await pump();
+      await settle();
       await flusher.flush(force: true);
-      await pump();
+      await settle();
 
       expect(flusher.deadCount, 1);
       final QueuedOp dead = flusher.doc.dead.single;
@@ -693,9 +697,9 @@ void main() {
             'title': 'x',
             kPreconditionKey: '2026-08-05T10:00:00.000Z',
           }));
-      await pump();
+      await settle();
       await flusher.flush(force: true);
-      await pump();
+      await settle();
 
       await flusher.retryDead(flusher.doc.dead.single.id);
       expect(flusher.doc.ops.single.body![kPreconditionKey], isNotNull);
@@ -705,9 +709,9 @@ void main() {
       flusher = build(<TransportResult>[offline(), http(400), http(400), offline()]);
       await flusher.submit(mkOp('a', assigns: 'local_a'));
       await flusher.submit(mkOp('b', assigns: 'local_b'));
-      await pump();
+      await settle();
     await flusher.flush(force: true);
-      await pump();
+      await settle();
       expect(flusher.deadCount, 2);
 
       await flusher.discardDead(flusher.doc.dead.first.id);
@@ -815,9 +819,9 @@ void main() {
     // the server and merely lost its answer, leaking the row it made.
     flusher = build(<TransportResult>[offline(), http(400)]);
     await flusher.submit(mkOp('a', assigns: 'local_a'));
-    await pump();
+    await settle();
     await flusher.flush(force: true);
-    await pump();
+    await settle();
 
     expect(flusher.deadCount, 1);
     final QueuedOp dead = flusher.doc.dead.single;
@@ -970,7 +974,7 @@ void main() {
     // ...but the file is RETAINED. It is the user's own unsent work, not the
     // server's cached data, and the two must not share a retention policy.
     await flusher.setScope('u1');
-    await pump();
+    await settle();
     expect(flusher.doc.ops.length + flusher.doc.dead.length, 1);
   });
 
@@ -1274,6 +1278,74 @@ void main() {
     expect(transport.sent, hasLength(1));
   });
 
+  // The server has it, and only the file can say so: nobody was there for the answer.
+  group('what was on its way when the app was killed', () {
+    const TransportResult refused = TransportResult(
+        status: null, hadResponse: false, message: 'refused', neverSent: true);
+
+    /// Send [op], and start again without a signal before the answer is there.
+    Future<void> killedDuring(QueuedOp op) async {
+      flusher = build(const <TransportResult>[], via: GatedTransport(ok()));
+      await flusher.setScope('u1');
+      unawaited(flusher.submit(op));
+      await settle();
+      flusher.dispose();
+      flusher = build(<TransportResult>[refused]);
+      await flusher.setScope('u1');
+      await settle();
+    }
+
+    test('is not added to, or it would count twice', () async {
+      QueuedOp tap(String id) => mkOp(id,
+          kind: OpKind.checkInHabit,
+          target: 'h1',
+          body: <String, dynamic>{'delta': 1, 'date': '2026-12-29'},
+          key: 'key_$id${'0' * 8}');
+      await killedDuring(tap('a'));
+      await flusher.submit(tap('b'));
+      expect(flusher.doc.ops.map((QueuedOp o) => (o.id, o.body!['delta'])),
+          <(String, int)>[('a', 1), ('b', 1)]);
+      expect(flusher.doc.ops.first.key, tap('a').key);
+    });
+
+    test('is deleted there as well', () async {
+      await killedDuring(mkOp('c', assigns: 'local_a'));
+      await flusher.submit(mkOp('d',
+          kind: OpKind.deleteTask, target: 'local_a', deps: <String>['local_a']));
+      expect(flusher.doc.ops.map((QueuedOp o) => o.id), <String>['c', 'd']);
+    });
+
+    test('does not go out for somebody who signed in while that was noted', () async {
+      flusher = build(<TransportResult>[ok()]);
+      await flusher.setScope('u1');
+      final Future<void> adding = flusher.submit(mkOp('a', assigns: 'local_a'));
+      uid = 'u2';
+      await adding;
+      await settle();
+      expect(transport.sent, isEmpty);
+    });
+  });
+
+  test('a closed queue leaves its file alone, whatever still comes in', () async {
+    final GatedTransport gated = GatedTransport(ok());
+    flusher = build(const <TransportResult>[], via: gated);
+    await flusher.setScope('u1');
+    unawaited(flusher.submit(mkOp('a', assigns: 'local_a')));
+    await settle();
+    flusher.dispose(); // the next one may have opened it already
+    gated.gate.complete();
+    await settle();
+    expect((await store.load()).ops.single.id, 'a');
+  });
+
+  test('a write that is turned away at the door is as if it had never gone out', () async {
+    flusher = build(<TransportResult>[http(401)]);
+    await flusher.setScope('u1');
+    await flusher.submit(mkOp('a', assigns: 'local_a'));
+    await settle();
+    expect(flusher.doc.ops.single.attempts, 0);
+  });
+
   group('a connection that could not be made', () {
     const TransportResult refused = TransportResult(
         status: null, hadResponse: false, message: 'refused', neverSent: true);
@@ -1282,6 +1354,7 @@ void main() {
       flusher = build(<TransportResult>[refused]);
       await flusher.setScope('u1');
       await flusher.submit(mkOp('a', assigns: 'local_a'));
+      await settle();
       expect(flusher.doc.ops.single.attempts, 0);
       expect(flusher.doc.ops.single.nextAtMs, greaterThan(now));
       expect(flusher.state, FlushState.pausedOffline);
@@ -1323,6 +1396,7 @@ void main() {
           body: <String, dynamic>{'delta': 1, 'date': '2026-12-28'},
           key: 'key_$id${'0' * 8}');
       await flusher.submit(step('a'));
+      await settle();
       final int wait = flusher.doc.ops.single.nextAtMs;
       await flusher.submit(step('b'));
       await settle();

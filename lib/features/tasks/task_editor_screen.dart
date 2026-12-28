@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -109,9 +110,18 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   /// A task that repeats on certain days is due on one of them, and no task starts
   /// after it is due.
   void _setDue(DateTime? day) {
+    final DateTime? was = _dueDate;
     _dueDate = day == null ? null : firstDayOf(_repeat?.byWeekday ?? const <int>[], day);
     final DateTime? due = _dueDate;
     if (due != null && (_startDate?.isAfter(due) ?? false)) _startDate = due;
+    // The reminders go along, as on the web.
+    if (was == null || due == null) return;
+    final int days = Dates.daysBetween(was, due);
+    if (days == 0) return;
+    for (int i = 0; i < _reminders.length; i++) {
+      final DateTime at = _reminders[i].toLocal();
+      _reminders[i] = DateTime(at.year, at.month, at.day + days, at.hour, at.minute, at.second, at.millisecond);
+    }
   }
 
   /// What repeats has a date.
@@ -256,11 +266,16 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           'title': title,
           'description': _desc.text.trim().isEmpty ? null : _desc.text.trim(),
           'priority': _priority,
-          'dueDate': _dueDate != null ? Dates.ymd(_dueDate!) : '',
           'listId': listId,
           'goalId': goalId,
           'tags': _tags,
-          'reminders': _reminders.map(Dates.utcIso).toList(),
+          // Only when they were changed: a repeating task that was finished without a
+          // signal is on another day by the time that this arrives.
+          if (_dueDate != widget.task!.dueDate)
+            'dueDate': _dueDate != null ? Dates.ymd(_dueDate!) : '',
+          if (!listEquals(_reminders.map(Dates.utcIso).toList(),
+              widget.task!.reminders.map((e) => Dates.utcIso(e.triggerAt)).toList()))
+            'reminders': _reminders.map(Dates.utcIso).toList(),
           if (_startDate != widget.task!.startDate)
             'startDate': _startDate != null ? Dates.ymd(_startDate!) : '',
           if (_repeat != _repeatWas) 'recurrence': wireRepeat(_repeat, _repeatWas),

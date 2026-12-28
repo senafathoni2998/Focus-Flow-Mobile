@@ -335,8 +335,7 @@ class QueueFlusher {
     }
     if (op.isDelete && isLocalId(op.target)) {
       // Not while its create is on the wire, nor once that has been: a row may be
-      // there by now, which only the server can delete. `attempts` does not cover the
-      // first, because it is counted when a send FAILS.
+      // there by now, which only the server can delete.
       final bool neverSent = _doc.ops.any((QueuedOp o) =>
           o.assigns == op.target && o.attempts == 0 && o.id != _inFlightOpId);
       if (neverSent || refused != null) {
@@ -436,9 +435,9 @@ class QueueFlusher {
         return (outcome: SubmitOutcome.deferred, response: null);
       }
 
-      _inFlightOpId = head.id;
-      _state = FlushState.running;
-      _emit();
+      if (!await _onTheWire(head)) {
+        return (outcome: SubmitOutcome.deferred, response: null);
+      }
       final String? sentUnderScope = _store.scope;
       final TransportResult res = await _send(r.op!);
       _inFlightOpId = null;
@@ -449,7 +448,8 @@ class QueueFlusher {
       // would delete one of THEIR ops. Abandoning the outcome is safe — the op
       // is still in its own account's file with its idempotency key intact, so
       // replaying it resolves whatever actually happened.
-      if (sentUnderScope != _store.scope) {
+      // The same when this queue is closed: its file may be in other hands by now.
+      if (_disposed || sentUnderScope != _store.scope) {
         _state = FlushState.idle;
         _emit();
         return (outcome: SubmitOutcome.deferred, response: null);
@@ -487,6 +487,7 @@ class QueueFlusher {
           );
 
         case OpOutcome.authPaused:
+          await _setAttempts(head, head.attempts); // turned away at the door
           pauseForAuth();
           return (outcome: SubmitOutcome.deferred, response: null);
 
@@ -596,15 +597,18 @@ class QueueFlusher {
         continue;
       }
 
-      _inFlightOpId = head.id;
-      _state = FlushState.running;
-      _emit();
+      if (!await _onTheWire(head)) {
+        _state = FlushState.idle;
+        _emit();
+        return;
+      }
       final String? sentUnderScope = _store.scope;
       final TransportResult res = await _send(r.op!);
       _inFlightOpId = null;
 
       // See the note in _submitInline: the scope can change across this await.
-      if (sentUnderScope != _store.scope) {
+      // The same when this queue is closed: its file may be in other hands by now.
+      if (_disposed || sentUnderScope != _store.scope) {
         _state = FlushState.idle;
         _emit();
         return;
@@ -624,6 +628,13 @@ class QueueFlusher {
 
         case OpOutcome.terminal:
           if (_finishedElsewhere(head, res)) {
+            // Ticked on the day that a change before it was to put it on.
+            if (_doc.dead.any((QueuedOp o) => o.target == head.target && o.seq < head.seq)) {
+              await _dieHead(head,
+                  status: res.status,
+                  message: 'Not finished, because a change made before it was not saved.');
+              break;
+            }
             // Done, which is what was asked. The pull that follows says where it is.
             _touched.add(head.entity);
             await _drop(head);
@@ -637,6 +648,7 @@ class QueueFlusher {
               message: res.message);
 
         case OpOutcome.authPaused:
+          await _setAttempts(head, head.attempts); // turned away at the door
           pauseForAuth();
           return;
 
@@ -679,18 +691,18 @@ class QueueFlusher {
       // to do that was put behind it, and with nothing sent both only go.
       final String? assigns = sent.assigns;
       final bool takenBack = neverSent &&
-          ops[i].attempts == 0 &&
+          sent.attempts == 0 &&
           assigns != null &&
           ops.any((QueuedOp o) => o.body?['of'] == assigns);
       ops[i] = ops[i].copyWith(
-        // `attempts` still increments, unless no connection could be made. It counts times this op was put ON THE
-        // WIRE, which is not the same as times it was charged a budget — and
-        // the difference matters: `submit` only drops a create together with its
-        // delete at attempts == 0, because after even an unanswered send the
-        // server may hold a row that only the delete can clean up. The two
-        // budget counters below are untouched, which is what "transport
-        // failures are free" actually means.
-        attempts: ops[i].attempts + (neverSent ? 0 : 1),
+        // `attempts` still increments (see [_onTheWire]), unless no connection
+        // could be made. It counts times this op was put ON THE WIRE, which is not
+        // the same as times it was charged a budget — and the difference matters:
+        // `submit` only drops a create together with its delete at attempts == 0,
+        // because after even an unanswered send the server may hold a row that only
+        // the delete can clean up. The two budget counters below are untouched,
+        // which is what "transport failures are free" actually means.
+        attempts: sent.attempts + (neverSent ? 0 : 1),
         nextAtMs: _nowMs() + wait.inMilliseconds,
       );
       if (takenBack) {
@@ -708,6 +720,30 @@ class QueueFlusher {
     if (_doc.ops.isEmpty) return;
     _arm(Duration(
         milliseconds: (_doc.ops.first.nextAtMs - _nowMs()).clamp(0, 1 << 30)));
+  }
+
+  /// Write down that [op] goes out now, before it does. The app can be killed while the
+  /// request is on its way, and afterwards only the file can say that the server may
+  /// have it. When no connection could be made, [_deferForNetwork] takes that back.
+  ///
+  /// False: it is not to go out, for this queue is closed or somebody else signed in.
+  Future<bool> _onTheWire(QueuedOp op) async {
+    _inFlightOpId = op.id;
+    _state = FlushState.running;
+    await _setAttempts(op, op.attempts + 1);
+    // Once this is closed there is nobody left to ask.
+    final String? uid = _disposed ? null : await _currentUserId();
+    if (!_disposed && uid != null && uid == _store.scope && _indexOfSent(op) >= 0) return true;
+    _inFlightOpId = null;
+    return false;
+  }
+
+  Future<void> _setAttempts(QueuedOp op, int attempts) async {
+    final int i = _indexOfSent(op);
+    if (i < 0) return;
+    final List<QueuedOp> ops = <QueuedOp>[..._doc.ops];
+    ops[i] = ops[i].copyWith(attempts: attempts);
+    await _commit(_doc.copyWith(ops: ops));
   }
 
   Future<TransportResult> _send(ResolvedOp op) async {

@@ -682,6 +682,20 @@ void main() {
       });
     }
 
+    test('goes together with a tick that was made on it, when it is refused', () async {
+      final App app = await open();
+      server.reachable = false;
+      await tasks(app).update('r1', <String, dynamic>{'dueDate': '2027-01-03'},
+          basedOn: shown(app, 'r1')!.updatedAt);
+      await tasks(app).finish('r1').done;
+      server.put('tasks', <String, dynamic>{'id': 'r1', 'title': 'Changed on the web'});
+      await reconnect(app);
+      // Not dropped as "finished elsewhere": nobody has finished it.
+      final List<QueuedOp> dead = app.read(deadOpsProvider);
+      expect(dead.map((QueuedOp o) => o.kind), <OpKind>[OpKind.updateTask, OpKind.completeTask]);
+      expect(dead.last.errorMessage, 'Not finished, because a change made before it was not saved.');
+    });
+
     test('is still refused when somebody else changed a task that nothing waits for', () async {
       final App app = await open();
       final DateTime basedOn = shown(app, 't1')!.updatedAt!;
@@ -726,6 +740,7 @@ void main() {
       await until(() => onServer('t1')!['dueDate'] == '2026-12-28' && unsent(app).isEmpty,
           'the undo');
       await tasks(app).update('t1', <String, dynamic>{'title': 'Renamed'}, basedOn: basedOn);
+      await until(() => unsent(app).isEmpty, 'the edit to go out');
       expect(app.read(deadOpsProvider), isEmpty);
       expect(onServer('t1')!['title'], 'Renamed');
     });

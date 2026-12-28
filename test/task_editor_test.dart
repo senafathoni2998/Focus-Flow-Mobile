@@ -223,6 +223,55 @@ void main() {
     expect((saved.single['basedOn'] as DateTime).toUtc(), DateTime.utc(2026, 12, 27, 9));
   });
 
+  group('the date and the reminders', () {
+    final Task water = Task.fromJson(<String, dynamic>{
+      'id': 't1',
+      'title': 'Water the plants',
+      'dueDate': '2026-12-29',
+      'recurrence': <String, dynamic>{'freq': 'daily'},
+      'reminders': <Map<String, dynamic>>[
+        <String, dynamic>{'id': 'm1', 'triggerAt': DateTime(2026, 12, 29, 9, 0, 37).toUtc().toIso8601String()},
+      ],
+    });
+    Future<void> save(WidgetTester tester) async {
+      await tester.tap(find.text('Save changes'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('are only sent when they were changed', (WidgetTester tester) async {
+      // Finished without a signal, it goes on to its next day first. An old date that
+      // was sent along brought it back, and its reminders with it.
+      await open(tester, task: water);
+      await tester.enterText(field('Title').first, 'Water the ferns');
+      await save(tester);
+      expect(saved.single['title'], 'Water the ferns');
+      expect(saved.single.keys, isNot(contains('dueDate')));
+      expect(saved.single.keys, isNot(contains('reminders')));
+    });
+
+    testWidgets('are left alone by a rule that does not move the date', (WidgetTester tester) async {
+      await open(tester, task: water);
+      await tester.tap(find.text('Count from the day it is finished'));
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved.single.keys, contains('recurrence'));
+      expect(saved.single.keys, isNot(contains('dueDate')));
+      expect(saved.single.keys, isNot(contains('reminders')));
+    });
+
+    testWidgets('go to another day together', (WidgetTester tester) async {
+      await open(tester, task: water);
+      await tester.tap(find.byIcon(Icons.event));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('31'));
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved.single['dueDate'], '2026-12-31');
+      expect(saved.single['reminders'], <String>[DateTime(2026, 12, 31, 9, 0, 37).toUtc().toIso8601String()]);
+    });
+  });
+
   final TaskList work = TaskList(id: 'l1', name: 'Work');
 
   Task milk({String? listId}) =>

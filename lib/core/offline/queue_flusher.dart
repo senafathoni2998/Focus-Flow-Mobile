@@ -201,6 +201,14 @@ class QueueFlusher {
   /// the file untouched — the queue is the user's own unsent work, not the
   /// server's cached data, and the two must not share a retention policy.
   Future<void> setScope(String? userId) {
+    // A launch asks twice: for the stored id, and again once the server has confirmed
+    // it, which can be before the file is read. One reading does for both: a second
+    // brings back what was sent, or a session that was stopped, after the first.
+    final Future<void>? underWay = _reading;
+    if (underWay != null && userId != null && userId == _store.scope) {
+      _pausedAuth = false;
+      return underWay;
+    }
     late final Future<void> reading;
     reading = _setScope(userId).whenComplete(() {
       if (identical(_reading, reading)) _reading = null;
@@ -217,9 +225,7 @@ class QueueFlusher {
     _timer = null;
     _pausedAuth = false;
     if (userId != null && userId == _account) {
-      // A launch asks twice: for the stored id, and again once the server has
-      // confirmed it. Reading the file a second time could bring back a change
-      // that was sent in between.
+      // Read already, see [setScope].
       kick();
       return;
     }

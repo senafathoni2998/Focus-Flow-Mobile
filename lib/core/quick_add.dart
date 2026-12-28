@@ -67,10 +67,9 @@ const List<String> _monthNames = <String>[
   'november|nov', 'december|desember|dec|des',
 ];
 final String _month = _monthNames.join('|');
-final String _longMonth = _month
-    .split('|')
-    .where((String n) => n.length > 4 || RegExp(r'^(may|mei|june|juni|july|juli)$').hasMatch(n))
-    .join('|');
+/// Without "mar", which may be a bar, and "may", which it may be.
+final String _clearMonth =
+    _month.split('|').where((String n) => n != 'mar' && n != 'may').join('|');
 int _monthOf(String name) =>
     _monthNames.indexWhere((String m) => m.split('|').contains(name.toLowerCase())) + 1;
 
@@ -318,9 +317,9 @@ QuickAdd parseQuickAdd(String input, DateTime now, [List<String> lists = const <
         final int b = int.parse(m[2]!);
         return on(_realDay(year, a, b) ?? _realDay(year, b, a));
       }) ||
-      takeDate('\\b$before(\\d{1,2})$th ($_longMonth)(?: (\\d{4}))?\\b',
+      takeDate('\\b$before(\\d{1,2})$th ($_clearMonth)(?: (\\d{4}))?\\b',
           (RegExpMatch m) => inYear(m[1]!, m[2]!, m[3])) ||
-      // A short name is one only where it can't be anything else: "2 mar bars".
+      // The others only where they can't be anything else: "2 mar bars".
       takeDate('\\b(?:on|by|pada) (\\d{1,2})$th ($_month)(?: (\\d{4}))?\\b',
           (RegExpMatch m) => inYear(m[1]!, m[2]!, m[3])) ||
       takeDate('\\b(\\d{1,2})$th ($_month) (\\d{4})\\b',

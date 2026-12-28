@@ -184,6 +184,16 @@ void main() {
     expect(lengths(await open()), <int?>[40, 10, 30, null]);
   });
 
+  test('the hours of each day are the account\'s, or four', () async {
+    expect((await open()).read(focusSettingsProvider).dayMinutes, List<int>.filled(7, 240));
+    server.settings['u1']!['dayMinutes'] = <int>[0, 60, 120, 180, 240, 300, 360];
+    final App app = await open();
+    expect(set(app).dayMinutes, <int>[0, 60, 120, 180, 240, 300, 360]);
+    await app.close();
+    server.reachable = false;
+    expect(set(await open()).dayMinutes, <int>[0, 60, 120, 180, 240, 300, 360]);
+  });
+
   group('what was focused today', () {
     test('is what the server says, today', () async {
       server.focusToday = 50;

@@ -328,6 +328,17 @@ void main() {
     });
   });
 
+  group('letting go', () {
+    test('is taken back to what it was', () async {
+      final App app = await open();
+      final TaskChange change = tasks(app).letGo('t1');
+      await change.done;
+      expect(onServer('t1')!['status'], 'wont-do');
+      await change.undo();
+      await until(() => onServer('t1')!['status'] == 'in-progress', 'the undo');
+    });
+  });
+
   group('deleting', () {
     test('is taken back with its steps', () async {
       final App app = await open();
@@ -513,6 +524,19 @@ void main() {
       expect(app.read(deadOpsProvider), isEmpty);
       expect(server.rows('tasks').singleWhere((Row t) => t['title'] == 'Stretch')['dueDate'],
           '2026-12-31');
+    });
+
+    test('a late task that is counted as put off does not get a later edit refused', () async {
+      server.put('tasks', <String, dynamic>{'id': 't1', 'postponed': 2});
+      final App app = await open();
+      server.reachable = false;
+      final DateTime basedOn = shown(app, 't1')!.updatedAt!;
+      await tasks(app).move('t1', DateTime(2026, 12, 31)).done;
+      await tasks(app).update('t1', <String, dynamic>{'title': 'Renamed'}, basedOn: basedOn);
+      await reconnect(app);
+      expect(onServer('t1')!['postponed'], 3);
+      expect(app.read(deadOpsProvider), isEmpty);
+      expect(onServer('t1')!['title'], 'Renamed');
     });
 
     for (final (String id, String what) in <(String, String)>[('t1', 'task'), ('r1', 'series')]) {

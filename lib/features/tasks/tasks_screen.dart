@@ -17,6 +17,7 @@ import 'quick_add_sheet.dart';
 import 'task_actions.dart';
 import 'task_editor_screen.dart';
 import 'tasks_drawer.dart';
+import 'week_view.dart';
 
 class TasksScreen extends ConsumerStatefulWidget {
   const TasksScreen({super.key});
@@ -24,7 +25,7 @@ class TasksScreen extends ConsumerStatefulWidget {
   ConsumerState<TasksScreen> createState() => _TasksScreenState();
 }
 
-enum TaskView { list, calendar, matrix }
+enum TaskView { list, calendar, matrix, week }
 
 class _TasksScreenState extends ConsumerState<TasksScreen> {
   // View choice is local: it changes how the SAME filtered set is presented,
@@ -86,7 +87,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           children: [
             Icon(icon, size: 18),
             const SizedBox(width: 8),
-            Text(label),
+            Flexible(child: Text(label)),
           ],
         ),
       );
@@ -110,7 +111,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 onChanged: (v) =>
                     ref.read(taskFilterProvider.notifier).state = filter.copyWith(search: v),
               )
-            : Text(_currentTitle()),
+            : Text(_view == TaskView.week ? 'Week' : _currentTitle()),
         actions: [
           if (_searching)
             IconButton(
@@ -156,6 +157,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                   (TaskView.list, 'List', Icons.view_list_outlined),
                   (TaskView.calendar, 'Calendar', Icons.calendar_month_outlined),
                   (TaskView.matrix, 'Matrix', Icons.grid_view_outlined),
+                  (TaskView.week, 'Week', Icons.view_week_outlined),
                 ])
                   _menuItem('view:${view.name}', _view == view ? Icons.check : icon, label),
                 const PopupMenuDivider(),
@@ -191,9 +193,11 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           if (_view != TaskView.list) {
             return RefreshIndicator(
               onRefresh: () => ref.read(tasksControllerProvider.notifier).refresh(),
-              child: _view == TaskView.calendar
-                  ? CalendarView(onTap: _openEditor, onToggle: _toggle)
-                  : MatrixView(onTap: _openEditor, onToggle: _toggle),
+              child: switch (_view) {
+                TaskView.calendar => CalendarView(onTap: _openEditor, onToggle: _toggle),
+                TaskView.week => WeekView(onTap: _openEditor, onToggle: _toggle),
+                _ => MatrixView(onTap: _openEditor, onToggle: _toggle),
+              },
             );
           }
           return RefreshIndicator(

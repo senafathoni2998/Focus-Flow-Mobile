@@ -8,7 +8,13 @@ class FocusSettings {
     this.shortBreakMin = 5,
     this.longBreakMin = 15,
     this.goalMin,
+    this.dayMinutes = _fourHours,
   });
+
+  static const List<int> _fourHours = <int>[240, 240, 240, 240, 240, 240, 240];
+
+  /// Time for tasks on each day of the week, Sunday first.
+  final List<int> dayMinutes;
 
   final int focusMin;
   final int shortBreakMin;
@@ -30,6 +36,9 @@ class FocusSettings {
         shortBreakMin: asInt(j['shortBreakMin'], 5),
         longBreakMin: asInt(j['longBreakMin'], 15),
         goalMin: j['focusGoalMin'] == null ? null : asInt(j['focusGoalMin']),
+        dayMinutes: asIntList(j['dayMinutes']).length == 7
+            ? asIntList(j['dayMinutes'])
+            : _fourHours,
       );
 }
 

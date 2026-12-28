@@ -104,7 +104,9 @@ class TasksController extends ServerListController<Task> {
       row
         ..remove('dueDate')
         ..remove('startDate')
-        ..remove('reminders');
+        ..remove('reminders')
+        // The server counts a late one that is moved on.
+        ..remove('postponed');
     }
     return jsonEncode(row);
   }
@@ -289,6 +291,13 @@ class TasksController extends ServerListController<Task> {
         'rows': <Map<String, dynamic>>[for (final Task t in gone) t.toJson()],
       }),
     );
+  }
+
+  /// Decide against it: it stays, as a task that will not be done.
+  TaskChange letGo(String id) {
+    QueuedOp to(String status) =>
+        _op(OpKind.updateTask, id, body: <String, dynamic>{'status': status});
+    return _change(to('wont-do'), to(_find(id)?.status ?? 'todo'));
   }
 
   Future<SubmitOutcome> delete(String id) async => (await remove(id).done).outcome;

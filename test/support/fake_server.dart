@@ -301,7 +301,11 @@ class FakeServer {
         if (row('tasks', move['id'] as String, account: account) == null) {
           return (404, <String, dynamic>{'error': 'Task not found'});
         }
-        put('tasks', <String, dynamic>{'id': move['id'], 'dueDate': move['to']}, account: account);
+        put('tasks', <String, dynamic>{
+          ..._putOff(row('tasks', move['id'] as String, account: account)!, move['to']),
+          'id': move['id'],
+          'dueDate': move['to'],
+        }, account: account);
       }
       return (200, <String, dynamic>{
         'tasks': <Row>[for (final Row m in moves) row('tasks', m['id'] as String, account: account)!],
@@ -428,7 +432,11 @@ class FakeServer {
     if (expected != null && (existing['updatedAt'] as String).compareTo(expected as String) > 0) {
       return (409, <String, dynamic>{'error': 'This task was changed somewhere else'});
     }
-    put(collection, <String, dynamic>{...body, 'id': parts[1]}, account: account);
+    put(collection, <String, dynamic>{
+      if (collection == 'tasks' && body['dueDate'] != null) ..._putOff(existing, body['dueDate']),
+      ...body,
+      'id': parts[1],
+    }, account: account);
     // A task names its tags as they are now, without counting as changed for it.
     if (collection == 'tags') {
       for (final Row task in rows('tasks', account: account)) {
@@ -439,6 +447,16 @@ class FakeServer {
       }
     }
     return (200, written(parts[1]));
+  }
+
+  /// Put off when it goes to a later day, and not put off when that is taken back.
+  Row _putOff(Row task, Object? to) {
+    final Object? from = task['dueDate'];
+    final int? times = task['postponed'] as int?;
+    if (times == null || from is! String || to is! String || to.isEmpty) return <String, dynamic>{};
+    final int by = to.compareTo(from);
+    if (by == 0) return <String, dynamic>{};
+    return <String, dynamic>{'postponed': by > 0 ? times + 1 : (times > 0 ? times - 1 : 0)};
   }
 
   (int, Object?) _restore(String account, String trashId) {

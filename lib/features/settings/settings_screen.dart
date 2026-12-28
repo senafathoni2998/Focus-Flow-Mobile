@@ -9,6 +9,7 @@ import '../../widgets/server_url_dialog.dart';
 import 'unsent_changes_screen.dart';
 import '../archived/archived_screen.dart';
 import 'account_section.dart';
+import 'day_hours_section.dart';
 import 'focus_settings_section.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -35,6 +36,9 @@ class SettingsScreen extends ConsumerWidget {
           _SectionHeader('Focus timer'),
           // What was typed belongs to the account it was typed in.
           FocusSettingsSection(key: ValueKey<String?>(user?.id)),
+          const Divider(),
+          _SectionHeader('Hours a day'),
+          DayHoursSection(key: ValueKey<String>('hours ${user?.id}')),
           const Divider(),
           _SectionHeader('Data'),
           ListTile(

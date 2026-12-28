@@ -7,6 +7,7 @@ import '../../providers/dashboard_provider.dart';
 import '../../widgets/common.dart';
 import '../../widgets/focus_today.dart';
 import '../search/search_screen.dart';
+import 'decide_card.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -38,6 +39,7 @@ class DashboardScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 20),
               const FocusToday(),
+              const DecideCard(),
               // Each row as high as the text in it, which can be set to twice its size.
               for (final (left, right) in [
                 (

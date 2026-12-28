@@ -63,6 +63,14 @@ class Dates {
     return DateFormat.yMMMd().format(due);
   }
 
+  /// "1h 30m", "2h", "45m".
+  static String minutes(int minutes) {
+    final int h = minutes ~/ 60;
+    final int m = minutes % 60;
+    if (h > 0 && m > 0) return '${h}h ${m}m';
+    return h > 0 ? '${h}h' : '${m}m';
+  }
+
   /// "Jul 20, 2:30 PM" — for a reminder instant.
   static String dateTimeLabel(DateTime d) => DateFormat('MMM d, h:mm a').format(d);
 

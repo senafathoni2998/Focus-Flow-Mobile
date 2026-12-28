@@ -32,8 +32,9 @@ class GoalsController extends ServerListController<Goal> {
   @override
   void upsertFromServer(Map<String, dynamic> json) {
     final Goal? before = held.where((Goal g) => g.id == json['id']).firstOrNull;
-    super.upsertFromServer(
-        withRecomputedProgress(<String, dynamic>{...?before?.toJson(), ...json}));
+    final Map<String, dynamic>? was = before?.toJson();
+    super.upsertFromServer(withRecomputedProgress(<String, dynamic>{...?was, ...json},
+        from: json['progress'] is Map ? null : was));
   }
 
   String _titleOf(String id) {

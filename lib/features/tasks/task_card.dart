@@ -14,6 +14,7 @@ class TaskCard extends StatelessWidget {
     required this.onToggle,
     required this.onTap,
     this.onLongPress,
+    this.note,
     this.subtaskDone = 0,
     this.subtaskTotal = 0,
     this.pending,
@@ -27,6 +28,9 @@ class TaskCard extends StatelessWidget {
   final VoidCallback onToggle;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
+
+  /// A line of its own under the rest, for what one screen has to say about it.
+  final String? note;
   final int subtaskDone;
   final int subtaskTotal;
 
@@ -140,6 +144,12 @@ class TaskCard extends StatelessWidget {
                         ],
                       ),
                     ],
+                    if (note != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(note!,
+                            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                      ),
                     const SizedBox(height: 4),
                   ],
                 ),

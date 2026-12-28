@@ -930,6 +930,34 @@ void main() {
     expect(transport.sent, hasLength(2));
   });
 
+  test('nor when it asks again before the file has been read', () async {
+    // The server can be quicker than the disk. A session that was stopped came back.
+    final _SlowStore slow = _SlowStore(directory: dir);
+    store = slow;
+    flusher = build(<TransportResult>[offline()]);
+    await flusher.setScope('u1');
+    await flusher.submit(mkOp('a', assigns: 'local_a'));
+
+    flusher = build(<TransportResult>[ok()]); // a restart
+    final Completer<void> one = slow.gate = Completer<void>();
+    final Future<void> first = flusher.setScope('u1');
+    await settle();
+    final Completer<void> two = slow.gate = Completer<void>();
+    final Future<void> again = flusher.setScope('u1');
+    await settle(); // whoever reads the file now still finds it there
+    one.complete();
+    await first;
+    await settle(); // sent, as soon as it was read
+    expect(flusher.pendingCount, 0);
+    two.complete();
+    await again;
+    await settle();
+
+    expect(flusher.account, 'u1');
+    expect(flusher.pendingCount, 0);
+    expect(transport.sent, hasLength(1));
+  });
+
   test('a signed-out flusher holds nothing in memory', () async {
     flusher = build(<TransportResult>[offline()]);
     await flusher.submit(mkOp('a', assigns: 'local_a'));

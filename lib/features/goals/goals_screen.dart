@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../core/constants.dart';
 import '../../core/number_input.dart';
@@ -86,6 +87,7 @@ class _GoalCard extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final color = semanticColor(goal.color);
     final p = goal.progress;
+    final GoalPace? pace = p.pace;
     final DateTime? target = goal.targetDate;
     final int? daysLeft =
         target == null ? null : Dates.daysBetween(ref.watch(todayProvider), target);
@@ -148,14 +150,34 @@ class _GoalCard extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: (p.percent / 100).clamp(0.0, 1.0),
-              minHeight: 8,
-              backgroundColor: scheme.surfaceContainer,
-              valueColor: AlwaysStoppedAnimation(color),
-            ),
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: LinearProgressIndicator(
+                  value: (p.percent / 100).clamp(0.0, 1.0),
+                  minHeight: 8,
+                  backgroundColor: scheme.surfaceContainer,
+                  valueColor: AlwaysStoppedAnimation(color),
+                ),
+              ),
+              // Where it would be today to be in time.
+              if (pace != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: -3,
+                  bottom: -3,
+                  child: Align(
+                    alignment: Alignment(pace.expected / 50 - 1, 0),
+                    child: Container(
+                        key: const ValueKey<String>('expected'),
+                        width: 2,
+                        color: scheme.onSurface),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(height: 8),
           Row(
@@ -176,6 +198,11 @@ class _GoalCard extends ConsumerWidget {
                 ),
             ],
           ),
+          if (pace != null) ...[
+            const SizedBox(height: 2),
+            Text(_paceLine(pace),
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+          ],
           if (!goal.isTasks) ...[
             const SizedBox(height: 4),
             Row(
@@ -198,6 +225,18 @@ class _GoalCard extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  String _paceLine(GoalPace pace) {
+    if (pace.behind == 0) return 'on pace';
+    final String measure = goal.isTasks
+        ? (pace.behind == 1 ? ' task' : ' tasks')
+        : goal.isNumeric
+            ? (goal.unit == null || goal.unit!.isEmpty ? '' : ' ${goal.unit}')
+            : '%';
+    final DateTime? by = Dates.parse(pace.doneBy);
+    return '${pace.behind}$measure behind'
+        '${by == null ? '' : ', done by ${DateFormat('EEE, MMM d').format(by)} at this pace'}';
   }
 
   String _deadline(int days) {

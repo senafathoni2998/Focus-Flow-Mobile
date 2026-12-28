@@ -96,6 +96,7 @@ class TaskRow extends ConsumerWidget {
     required this.onTap,
     required this.onToggle,
     this.pending,
+    this.note,
     this.subtaskDone = 0,
     this.subtaskTotal = 0,
   });
@@ -104,6 +105,7 @@ class TaskRow extends ConsumerWidget {
   final VoidCallback onTap;
   final VoidCallback onToggle;
   final PendingState? pending;
+  final String? note;
   final int subtaskDone;
   final int subtaskTotal;
 
@@ -116,59 +118,13 @@ class TaskRow extends ConsumerWidget {
   /// The days it can go to, and with [all] the rest of what can be done with it.
   Future<void> _menu(BuildContext context, WidgetRef ref, {required bool all}) async {
     final DateTime today = ref.read(todayProvider);
-    final _Choice? choice = await showModalBottomSheet<_Choice>(
-      context: context,
-      isScrollControlled: true,
-      builder: (BuildContext context) {
-        Widget item(_Choice value, IconData icon, String label) => ListTile(
-              leading: Icon(icon),
-              title: Text(label),
-              onTap: () => Navigator.pop(context, value),
-            );
-        return SafeArea(
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (all && !task.isTerminal) item(_Choice.finish, Icons.check, 'Finish'),
-                item(_Choice.tomorrow, Icons.wb_sunny_outlined, 'Tomorrow'),
-                item(_Choice.nextWeek, Icons.date_range_outlined, 'Next week'),
-                item(_Choice.pick, Icons.event, 'Pick a date'),
-                // The reminders of a series would stay behind.
-                if (!task.isRecurring && task.dueDate != null)
-                  item(_Choice.none, Icons.event_busy_outlined, 'No date'),
-                if (all) item(_Choice.delete, Icons.delete_outline, 'Delete'),
-              ],
-            ),
-          ),
-        );
-      },
-    );
+    final _Choice? choice = await _ask(context, task, all: all);
     if (choice == null || !context.mounted) return;
-
-    DateTime? to;
-    switch (choice) {
-      case _Choice.finish:
-        return _finish(context, ref);
-      case _Choice.delete:
-        return _delete(context, ref);
-      case _Choice.tomorrow:
-        to = DateTime(today.year, today.month, today.day + 1);
-      case _Choice.nextWeek:
-        to = DateTime(today.year, today.month, today.day + 7);
-      case _Choice.pick:
-        final DateTime first = DateTime(today.year - 2);
-        final DateTime due = task.dueDate ?? today;
-        to = await showDatePicker(
-          context: context,
-          initialDate: due.isBefore(first) ? first : due,
-          firstDate: first,
-          lastDate: DateTime(today.year + 5),
-        );
-        if (to == null || !context.mounted) return;
-      case _Choice.none:
-        break;
-    }
+    if (choice == _Choice.finish) return _finish(context, ref);
+    if (choice == _Choice.delete) return _delete(context, ref);
+    final ({DateTime? to})? day = await _day(context, task, choice, today);
+    if (day == null || !context.mounted) return;
+    final DateTime? to = day.to;
     unawaited(announceChange(
       context,
       ref.read(tasksControllerProvider.notifier).move(task.id, to),
@@ -213,6 +169,7 @@ class TaskRow extends ConsumerWidget {
         child: TaskCard(
           task: task,
           pending: pending,
+          note: note,
           subtaskDone: subtaskDone,
           subtaskTotal: subtaskTotal,
           onTap: onTap,
@@ -225,3 +182,65 @@ class TaskRow extends ConsumerWidget {
 }
 
 enum _Choice { finish, tomorrow, nextWeek, pick, none, delete }
+
+Future<_Choice?> _ask(BuildContext context, Task task, {required bool all}) =>
+    showModalBottomSheet<_Choice>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext context) {
+        Widget item(_Choice value, IconData icon, String label) => ListTile(
+              leading: Icon(icon),
+              title: Text(label),
+              onTap: () => Navigator.pop(context, value),
+            );
+        return SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (all && !task.isTerminal) item(_Choice.finish, Icons.check, 'Finish'),
+                item(_Choice.tomorrow, Icons.wb_sunny_outlined, 'Tomorrow'),
+                item(_Choice.nextWeek, Icons.date_range_outlined, 'Next week'),
+                item(_Choice.pick, Icons.event, 'Pick a date'),
+                // The reminders of a series would stay behind.
+                if (!task.isRecurring && task.dueDate != null)
+                  item(_Choice.none, Icons.event_busy_outlined, 'No date'),
+                if (all) item(_Choice.delete, Icons.delete_outline, 'Delete'),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+/// The day that [choice] means. Null when none was picked after all.
+Future<({DateTime? to})?> _day(
+    BuildContext context, Task task, _Choice choice, DateTime today) async {
+  switch (choice) {
+    case _Choice.tomorrow:
+      return (to: DateTime(today.year, today.month, today.day + 1));
+    case _Choice.nextWeek:
+      return (to: DateTime(today.year, today.month, today.day + 7));
+    case _Choice.pick:
+      final DateTime first = DateTime(today.year - 2);
+      final DateTime due = task.dueDate ?? today;
+      final DateTime? picked = await showDatePicker(
+        context: context,
+        initialDate: due.isBefore(first) ? first : due,
+        firstDate: first,
+        lastDate: DateTime(today.year + 5),
+      );
+      return picked == null ? null : (to: picked);
+    case _Choice.none:
+      return (to: null);
+    case _Choice.finish || _Choice.delete:
+      return null;
+  }
+}
+
+/// Ask which other day [task] is to go to. Null when none was chosen.
+Future<({DateTime? to})?> pickOtherDay(BuildContext context, Task task, DateTime today) async {
+  final _Choice? choice = await _ask(context, task, all: false);
+  if (choice == null || !context.mounted) return null;
+  return _day(context, task, choice, today);
+}

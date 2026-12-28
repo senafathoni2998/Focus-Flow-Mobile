@@ -6,13 +6,6 @@ import '../providers/dashboard_provider.dart';
 import '../providers/session_provider.dart';
 import '../providers/today_provider.dart';
 
-String _time(int minutes) {
-  final int h = minutes ~/ 60;
-  final int m = minutes % 60;
-  if (h > 0 && m > 0) return '${h}h ${m}m';
-  return h > 0 ? '${h}h' : '${m}m';
-}
-
 /// How far today is, and when it is enough. Nothing when there is nothing to say,
 /// also when today's focus is not known.
 class FocusToday extends ConsumerWidget {
@@ -35,10 +28,10 @@ class FocusToday extends ConsumerWidget {
         children: [
           Text(
             goal == null
-                ? '${_time(done)} of focus today'
+                ? '${Dates.minutes(done)} of focus today'
                 : left > 0
-                    ? '${_time(done)} of ${_time(goal)} focus today, ${_time(left)} to go'
-                    : '${_time(done)} of focus today. That is your goal.',
+                    ? '${Dates.minutes(done)} of ${Dates.minutes(goal)} focus today, ${Dates.minutes(left)} to go'
+                    : '${Dates.minutes(done)} of focus today. That is your goal.',
           ),
           if (goal != null) ...[
             const SizedBox(height: 6),

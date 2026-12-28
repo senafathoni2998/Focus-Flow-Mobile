@@ -56,6 +56,18 @@ class RecurrenceSummary {
         completedCount: asInt(j['completedCount']),
       );
 
+  /// The same rule, having got to occurrence [number].
+  RecurrenceSummary after(int number) => RecurrenceSummary(
+        freq: freq,
+        interval: interval,
+        byWeekday: byWeekday,
+        anchorMode: anchorMode,
+        until: until,
+        anchorDate: anchorDate,
+        count: count,
+        completedCount: number,
+      );
+
   String get label => repeatLabel(freq, interval ?? 1, byWeekday);
 
   /// What of it somebody can set, or null for a rule that is not understood.
@@ -121,6 +133,8 @@ class Task {
     this.recurrence,
     this.reminders = const [],
     this.updatedAt,
+    this.createdAt,
+    this.postponed = 0,
   });
 
   final String id;
@@ -150,6 +164,10 @@ class Task {
   /// refuse one that was based on a version somebody else has since replaced.
   /// Online that race is about a second wide; a queued PATCH can sit for 14 days.
   final DateTime? updatedAt;
+  final DateTime? createdAt;
+
+  /// How often it was put off. 0 from a server that does not count.
+  final int postponed;
 
   bool get isCompleted => status == 'completed';
   bool get isTerminal => status == 'completed' || status == 'wont-do';
@@ -180,6 +198,8 @@ class Task {
             : null,
         reminders: asMapList(j['reminders']).map(ReminderSummary.fromJson).toList(),
         updatedAt: Dates.parse(j['updatedAt']),
+        createdAt: Dates.parse(j['createdAt']),
+        postponed: asInt(j['postponed']),
       );
 
   /// The inverse of [Task.fromJson], field for field.
@@ -215,6 +235,8 @@ class Task {
         'recurrence': recurrence?.toJson(),
         'reminders': reminders.map((ReminderSummary r) => r.toJson()).toList(),
         'updatedAt': updatedAt?.toUtc().toIso8601String(),
+        'createdAt': createdAt?.toUtc().toIso8601String(),
+        'postponed': postponed,
       };
 
   /// The same task without the list, goal and labels in [ids].

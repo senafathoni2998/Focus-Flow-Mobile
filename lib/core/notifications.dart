@@ -1,8 +1,33 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
+
+/// The button on a reminder, and how long it puts it off.
+const String _snooze = 'snooze';
+const Duration _later = Duration(minutes: 10);
+
+/// What Android runs when a button on a notification is pressed, in an isolate of
+/// its own, also with the app closed.
+///
+/// The reminder is rung again by this phone, and the server is not told: there may
+/// be no signal, and the isolate must not write the file of unsent changes beside
+/// the app. The other devices have had theirs, and hear nothing more of it.
+@pragma('vm:entry-point')
+Future<void> onNotificationAction(NotificationResponse response) async {
+  final int? id = response.id;
+  if (response.actionId != _snooze || id == null) return;
+  final Object? said;
+  try {
+    said = jsonDecode(response.payload ?? '');
+  } on FormatException {
+    return;
+  }
+  if (said is! Map) return;
+  await NotificationService.instance.putOff(id, '${said['title']}', '${said['body']}');
+}
 
 /// Device notifications: for due reminders, and for the end of a focus session.
 ///
@@ -45,6 +70,23 @@ class NotificationService {
     ),
   );
 
+  static const _reminder = NotificationDetails(
+    android: AndroidNotificationDetails(
+      _channelId,
+      _channelName,
+      channelDescription: _channelDescription,
+      importance: Importance.high,
+      priority: Priority.high,
+      actions: <AndroidNotificationAction>[
+        AndroidNotificationAction(_snooze, 'In 10 minutes'),
+      ],
+    ),
+  );
+
+  /// What [onNotificationAction] needs to show it again.
+  static String _payload(String title, String body) =>
+      jsonEncode(<String, String>{'title': title, 'body': body});
+
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   bool _ready = false;
   Future<void>? _starting;
@@ -62,7 +104,10 @@ class NotificationService {
       // Uses the launcher icon, so no extra drawable has to be added to the
       // generated android/ project.
       const android = AndroidInitializationSettings('@mipmap/ic_launcher');
-      await _plugin.initialize(const InitializationSettings(android: android));
+      await _plugin.initialize(
+        const InitializationSettings(android: android),
+        onDidReceiveBackgroundNotificationResponse: onNotificationAction,
+      );
       _ready = true;
       unawaited(_askPermission());
     } catch (e) {
@@ -87,24 +132,30 @@ class NotificationService {
   }) async {
     if (!_ready) return;
     try {
-      await _plugin.show(
-        id,
-        title,
-        body,
-        const NotificationDetails(
-          android: AndroidNotificationDetails(
-            _channelId,
-            _channelName,
-            channelDescription: _channelDescription,
-            importance: Importance.high,
-            priority: Priority.high,
-          ),
-        ),
-      );
+      await _plugin.show(id, title, body, _reminder, payload: _payload(title, body));
     } catch (e) {
       debugPrint('[notifications] show failed: $e');
     }
   }
+
+  /// Ring reminder [id] again in ten minutes, by Android itself.
+  Future<void> putOff(int id, String title, String body) => _inTurn('putOff', () async {
+        await init();
+        if (!_ready) return;
+        await _plugin.zonedSchedule(
+          id,
+          title,
+          body,
+          tz.TZDateTime.from(DateTime.now().add(_later), tz.UTC),
+          _reminder,
+          payload: _payload(title, body),
+          androidScheduleMode: await ringsOnTime()
+              ? AndroidScheduleMode.exactAllowWhileIdle
+              : AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+        );
+      });
 
   /// Take back what is still in the shade, for it names the tasks of whoever
   /// has just signed out.

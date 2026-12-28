@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 
-/// Material 3 theme keyed to the app's indigo "primary". Light + dark.
+/// Material 3 theme in the sky blue of the web. Light + dark.
 ///
 /// Intentionally avoids version-fragile APIs (color alpha helpers whose names
 /// changed across Flutter releases, and the CardTheme/CardThemeData migration)
 /// so this compiles cleanly on a broad range of recent Flutter SDKs. Cards are
 /// styled per-widget instead of via a global card theme.
 class AppTheme {
-  static const Color seed = Color(0xFF6366F1); // indigo-500
+  static const Color seed = Color(0xFF0284C7);
 
   static ThemeData light() => _base(Brightness.light);
   static ThemeData dark() => _base(Brightness.dark);

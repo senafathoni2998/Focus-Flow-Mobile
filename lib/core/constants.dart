@@ -83,7 +83,7 @@ Color semanticColor(String? key) {
       return const Color(0xFFEF4444); // red-500
     case 'primary':
     default:
-      return const Color(0xFF6366F1); // indigo-500
+      return const Color(0xFF0EA5E9); // sky-500
   }
 }
 

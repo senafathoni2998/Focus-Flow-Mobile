@@ -19,7 +19,10 @@ final widgetSyncProvider = Provider<void>((ref) {
   // frame, and watching the task list is what loads it. The saved server address
   // has not been read yet at that point, so the list was requested from the
   // built-in default, bearer token included, and never from the user's server.
-  if (!ref.watch(authControllerProvider.select((s) => s.isAuthenticated))) return;
+  final AuthStatus status = ref.watch(authControllerProvider.select((s) => s.status));
+  // Anybody can look at a home screen, also after its owner signed out.
+  if (status == AuthStatus.unauthenticated) ref.read(homeWidgetServiceProvider).push(null);
+  if (status != AuthStatus.authenticated) return;
 
   // The AsyncValue is still consulted, but only for its loading/error state:
   // publish real data or nothing. An error or a first load would otherwise

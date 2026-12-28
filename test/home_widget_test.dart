@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:focusflow_mobile/core/home_widget.dart';
 import 'package:focusflow_mobile/models/task.dart';
@@ -94,15 +95,45 @@ void main() {
       expect(s.updatedLabel, isNotEmpty);
     });
 
-    test('stamps the time it was taken, since the widget is never live', () {
-      expect(buildWidgetSnapshot([], _now).updatedLabel, 'Updated 14:30');
+    test('stamps when it was taken, since the widget is never live', () {
+      // With the day: what was due today is not, on a widget from yesterday.
+      expect(buildWidgetSnapshot([], _now).updatedLabel, 'Updated Aug 3, 14:30');
     });
 
     test('serialises to the shape the Kotlin provider reads', () {
       final json = jsonDecode(buildWidgetSnapshot([_t('a', due: _day(0))], _now).toJson());
       expect(json['count'], 1);
       expect(json['titles'], ['a']);
-      expect(json['updatedLabel'], 'Updated 14:30');
+      expect(json['updatedLabel'], 'Updated Aug 3, 14:30');
     });
   });
+
+  test('is drawn again for other tasks or another day, not at every refresh', () async {
+    final launcher = _Launcher();
+    final widget = HomeWidgetService(channel: launcher);
+    final tasks = [_t('a', due: _day(0))];
+
+    await widget.push(buildWidgetSnapshot(tasks, _now));
+    await widget.push(buildWidgetSnapshot(tasks, _now.add(const Duration(minutes: 5))));
+    expect(launcher.drawn, hasLength(1));
+
+    await widget.push(buildWidgetSnapshot([...tasks, _t('b', due: _day(0))], _now));
+    expect(launcher.drawn, hasLength(2));
+
+    await widget.push(buildWidgetSnapshot([...tasks, _t('b', due: _day(0))], _day(1)));
+    expect(launcher.drawn.last, contains('Updated Aug 4, 09:00'));
+    expect(launcher.drawn, hasLength(3));
+  });
+}
+
+class _Launcher extends MethodChannel {
+  _Launcher() : super('focusflow/widget');
+
+  final List<Object?> drawn = <Object?>[];
+
+  @override
+  Future<T?> invokeMethod<T>(String method, [dynamic arguments]) async {
+    drawn.add(arguments);
+    return null;
+  }
 }

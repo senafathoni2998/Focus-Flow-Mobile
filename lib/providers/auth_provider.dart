@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_exception.dart';
+import '../core/notifications.dart';
 import '../models/user.dart';
+import 'chat_provider.dart';
 import 'dashboard_provider.dart';
 import 'filter_provider.dart';
 import 'goals_provider.dart';
@@ -11,6 +13,7 @@ import 'habits_provider.dart';
 import 'lists_provider.dart';
 import 'providers.dart';
 import 'saved_filters_provider.dart';
+import 'session_provider.dart';
 import 'tags_provider.dart';
 import 'tasks_provider.dart';
 import 'write_queue_provider.dart';
@@ -111,6 +114,14 @@ class AuthController extends StateNotifier<AuthState> {
     _ref.invalidate(taskFilterProvider);
   }
 
+  /// Drop what is only on this phone and can't be loaded again: the conversation
+  /// with the assistant, and a focus session under way. When a session merely
+  /// expired these wait for whoever signs in, and go if that is somebody else.
+  void _forgetOwner() {
+    _ref.invalidate(chatControllerProvider);
+    _ref.invalidate(focusControllerProvider);
+  }
+
   /// Point the on-disk cache at this user, so one account can never read
   /// another's cached responses off disk — the same leak resetSession() closes
   /// in memory.
@@ -123,23 +134,18 @@ class AuthController extends StateNotifier<AuthState> {
     unawaited(_ref.read(queueFlusherProvider).setScope(userId));
   }
 
-  Future<void> login(String email, String password) async {
-    final session = await _ref.read(authRepositoryProvider).login(email, password);
-    await _ref
-        .read(tokenStorageProvider)
-        .saveTokens(access: session.tokens.accessToken, refresh: session.tokens.refreshToken);
-    await _ref.read(tokenStorageProvider).setUserId(session.user.id);
-    resetSession();
-    _scopeCache(session.user.id);
-    state = AuthState(status: AuthStatus.authenticated, user: session.user);
-  }
+  Future<void> login(String email, String password) async =>
+      _enter(await _ref.read(authRepositoryProvider).login(email, password));
 
-  Future<void> register(String email, String password, {String? name}) async {
-    final session = await _ref.read(authRepositoryProvider).register(email, password, name: name);
-    await _ref
-        .read(tokenStorageProvider)
-        .saveTokens(access: session.tokens.accessToken, refresh: session.tokens.refreshToken);
-    await _ref.read(tokenStorageProvider).setUserId(session.user.id);
+  Future<void> register(String email, String password, {String? name}) async =>
+      _enter(await _ref.read(authRepositoryProvider).register(email, password, name: name));
+
+  Future<void> _enter(AuthSession session) async {
+    final storage = _ref.read(tokenStorageProvider);
+    await storage.saveTokens(
+        access: session.tokens.accessToken, refresh: session.tokens.refreshToken);
+    if (await storage.getUserId() != session.user.id) _forgetOwner();
+    await storage.setUserId(session.user.id);
     resetSession();
     _scopeCache(session.user.id);
     state = AuthState(status: AuthStatus.authenticated, user: session.user);
@@ -171,6 +177,8 @@ class AuthController extends StateNotifier<AuthState> {
     await _ref.read(responseCacheProvider).clear();
     _scopeCache(null);
     resetSession();
+    _forgetOwner();
+    await NotificationService.instance.clear();
     state = const AuthState(status: AuthStatus.unauthenticated);
   }
 

@@ -40,30 +40,25 @@ class ChatController extends StateNotifier<List<ChatMessage>> {
       const ChatMessage(role: 'assistant', content: '', pending: true),
     ];
 
+    ChatMessage answer;
+    String? tool;
     try {
       final reply = await _ref.read(chatRepositoryProvider).send(
             message: message,
             history: history,
           );
-      state = [
-        ...state.sublist(0, state.length - 1),
-        ChatMessage(role: 'assistant', content: reply.message),
-      ];
-      if (reply.functionName != null && _mutatingTools.contains(reply.functionName)) {
-        await _refreshTouched();
-      }
+      answer = ChatMessage(role: 'assistant', content: reply.message);
+      tool = reply.functionName;
     } catch (e) {
       // Keep the user's message visible and mark the reply as failed. Removing
       // the turn would lose what they typed to a dropped connection.
-      state = [
-        ...state.sublist(0, state.length - 1),
-        ChatMessage(role: 'assistant', content: e.toString(), failed: true),
-      ];
-    } finally {
-      _sending = false;
-      // Nudge listeners so the send button re-enables.
-      state = [...state];
+      answer = ChatMessage(role: 'assistant', content: e.toString(), failed: true);
     }
+    if (!mounted) return; // signed out meanwhile
+    _sending = false; // before the new state, which has the send button drawn again
+    // In place of the one that was pending, if the conversation wasn't cleared.
+    state = [for (final m in state) m.pending ? answer : m];
+    if (_mutatingTools.contains(tool)) await _refreshTouched();
   }
 
   Future<void> _refreshTouched() async {

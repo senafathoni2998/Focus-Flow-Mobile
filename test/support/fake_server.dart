@@ -162,7 +162,23 @@ class FakeServer {
     if (path == '/auth/me') {
       return (200, <String, dynamic>{'user': <String, dynamic>{'id': account, 'email': account}});
     }
-    if (path == '/reminders/due') return (200, <String, dynamic>{'reminders': <dynamic>[]});
+    if (path == '/reminders/due') {
+      return (200, <String, dynamic>{'reminders': rows('reminders', account: account).toList()});
+    }
+    if (path == '/reminders/dispatch') {
+      rows('reminders', account: account).clear();
+      return (200, <String, dynamic>{'success': true});
+    }
+    if (path == '/chat') {
+      final String message = body['message'] as String;
+      // "Add a task: Buy milk" is done, as the assistant would.
+      final String? title = message.startsWith('Add a task: ') ? message.substring(12) : null;
+      if (title != null) put('tasks', <String, dynamic>{'id': 'new${++_made}', 'title': title}, account: account);
+      return (200, <String, dynamic>{
+        'message': title == null ? 'You asked: $message' : 'Added it.',
+        if (title != null) 'functionCall': <String, dynamic>{'name': 'createTask'},
+      });
+    }
     if (path == '/sync') {
       return syncFailsWith == null
           ? (200, _changesSince(account, query['since']))
@@ -287,6 +303,7 @@ class App {
     Directory disk, {
     String account = 'u1',
     DateTime Function() clock = DateTime.now,
+    ProviderListenable<void>? watching,
   }) async {
     final ResponseCache copies = ResponseCache(directory: disk);
     final WriteQueueStore queue = WriteQueueStore(directory: disk);
@@ -298,6 +315,7 @@ class App {
     ]);
     final App app = App._(container, copies, queue);
     addTearDown(app.close);
+    if (watching != null) app.watch(watching); // from before it knows who is signed in
     await until(() => app.read(authControllerProvider).isAuthenticated, 'the app to sign in');
     return app;
   }
@@ -310,6 +328,9 @@ class App {
   T read<T>(ProviderListenable<T> provider) => _container.read(provider);
 
   void invalidate(ProviderOrFamily provider) => _container.invalidate(provider);
+
+  /// Keep [provider] at work, as a widget that watches it would.
+  void watch<T>(ProviderListenable<T> provider) => _container.listen<T>(provider, (_, __) {});
 
   Future<void> close() async {
     if (!_open) return;

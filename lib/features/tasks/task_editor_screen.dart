@@ -105,11 +105,19 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     setState(() => _reminders.add(dt));
   }
 
-  void _addTag(String raw) {
+  /// False if [raw] is too long for a tag. The server refuses it as well, but without
+  /// a signal it would only get to say so once this form is long closed.
+  bool _addTag(String raw) {
     final name = raw.trim();
-    if (name.isEmpty) return;
-    if (!_tags.contains(name)) setState(() => _tags.add(name));
-    _tagInput.clear();
+    if (name.length > 50) {
+      showError(context, 'A tag can have at most 50 characters.');
+      return false;
+    }
+    if (name.isNotEmpty) {
+      if (!_tags.contains(name)) setState(() => _tags.add(name));
+      _tagInput.clear();
+    }
+    return true;
   }
 
   /// What a list or goal chosen here is called by now: one that was made without a
@@ -180,7 +188,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     }
     // A tag typed but not confirmed with the plus button is still on the screen,
     // so it is part of what is being saved.
-    _addTag(_tagInput.text);
+    if (!_addTag(_tagInput.text)) return;
     final String? listId = _listFor(_listId);
     final String? goalId = _current(_goalId);
     setState(() => _saving = true);

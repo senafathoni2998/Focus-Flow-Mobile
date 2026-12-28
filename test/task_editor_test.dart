@@ -163,6 +163,27 @@ void main() {
     expect(saved.single['tags'], <String>['errands', 'urgent']);
   });
 
+  testWidgets('a tag that is too long is said at once, and the task waits for it',
+      (WidgetTester tester) async {
+    await open(tester);
+    await tester.enterText(field('Title'), 'Buy milk');
+    await tester.enterText(field('Add a tag'), 'x' * 51);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('A tag can have at most 50 characters.'), findsOneWidget);
+    expect(find.byType(Chip), findsNothing);
+
+    await tester.tap(find.text('Create task'));
+    await tester.pumpAndSettle();
+    expect(saved, isEmpty);
+
+    // It is still in the input, to be made shorter.
+    await tester.enterText(find.widgetWithText(TextField, 'x' * 51), 'x' * 50);
+    await tester.tap(find.text('Create task'));
+    await tester.pumpAndSettle();
+    expect(saved.single['tags'], <String>['x' * 50]);
+  });
+
   testWidgets('an edit says which version it was made on', (WidgetTester tester) async {
     await open(
       tester,

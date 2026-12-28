@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
 import '../../core/constants.dart';
 import '../../core/date_format.dart';
@@ -11,6 +10,7 @@ import '../../providers/today_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
 import 'habits_screen.dart';
+import '../../core/l10n.dart';
 
 /// One habit: its figures, and the last six weeks, where a day that was forgotten
 /// can be filled in.
@@ -51,18 +51,18 @@ class _HabitDetailScreenState extends ConsumerState<HabitDetailScreen> {
     final DateTime today = ref.watch(todayProvider);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Habit'),
+        title: Text(tr('Habit')),
         actions: [
           if (habit != null)
             IconButton(
-              tooltip: 'Edit habit',
+              tooltip: tr('Edit habit'),
               onPressed: () => _edit(habit),
               icon: const Icon(Icons.edit_outlined),
             ),
         ],
       ),
       body: habit == null
-          ? const EmptyState(icon: Icons.local_fire_department_outlined, title: 'Habit not found')
+          ? EmptyState(icon: Icons.local_fire_department_outlined, title: tr('Habit not found'))
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
               children: [
@@ -87,7 +87,8 @@ class _HabitDetailScreenState extends ConsumerState<HabitDetailScreen> {
   }
 
   List<Widget> _figures(HabitStats s) {
-    final String unit = s.streakUnit == 'week' ? 'w' : 'd';
+    String streak(int n) =>
+        tr(s.streakUnit == 'week' ? '{n}w' : '{n}d', <String, Object?>{'n': n});
     Widget figure(String label, String value) => Expanded(
           child: MergeSemantics(
             child: SoftCard(
@@ -103,15 +104,15 @@ class _HabitDetailScreenState extends ConsumerState<HabitDetailScreen> {
         );
     return [
       Row(children: [
-        figure('Streak', '${s.currentStreak}$unit'),
+        figure(tr('Streak'), streak(s.currentStreak)),
         const SizedBox(width: 8),
-        figure('Best', '${s.bestStreak}$unit'),
+        figure(tr('Best'), streak(s.bestStreak)),
       ]),
       const SizedBox(height: 8),
       Row(children: [
-        figure('Total days', '${s.totalDays}'),
+        figure(tr('Total days'), '${s.totalDays}'),
         const SizedBox(width: 8),
-        figure('This month', '${s.monthlyRate}%'),
+        figure(tr('This month'), '${s.monthlyRate}%'),
       ]),
     ];
   }
@@ -126,14 +127,14 @@ class _HabitDetailScreenState extends ConsumerState<HabitDetailScreen> {
     final DateTime chosen = _chosen ?? today;
     return [
       const SizedBox(height: 24),
-      Text('${DateFormat.MMMd().format(start)} – ${DateFormat.MMMd().format(at(41))}',
+      Text('${tr.date(start)} – ${tr.date(at(41))}',
           style: const TextStyle(fontWeight: FontWeight.w600)),
       const SizedBox(height: 8),
       // Each day says its weekday itself.
       ExcludeSemantics(
         child: Row(children: [
-          for (final String name in kWeekdayLabels)
-            Expanded(child: FittedBox(fit: BoxFit.scaleDown, child: Text(name))),
+          for (int d = 0; d < 7; d++)
+            Expanded(child: FittedBox(fit: BoxFit.scaleDown, child: Text(tr.weekdayChip(d)))),
         ]),
       ),
       for (int week = 0; week < 6; week++)
@@ -173,14 +174,18 @@ class _HabitDetailScreenState extends ConsumerState<HabitDetailScreen> {
                 : scheme.outline;
 
     final String label = <String>[
-      DateFormat('EEEE, MMMM d').format(day),
+      tr.longDay(day),
       if (future)
-        'not yet'
+        tr('not yet')
       else ...[
-        done ? 'done' : 'not done',
+        tr(done ? 'done' : 'not done'),
         if (habit.isAmount)
-          '${formatAmount(amount)} of ${formatAmount(target)} ${habit.unit ?? ''}'.trim(),
-        if (!scheduled) 'not scheduled',
+          tr('{amount} of {target} {unit}', {
+            'amount': formatAmount(amount),
+            'target': formatAmount(target),
+            'unit': habit.unit ?? '',
+          }).trim(),
+        if (!scheduled) tr('not scheduled'),
       ],
     ].join(', ');
 
@@ -229,12 +234,12 @@ class _HabitDetailScreenState extends ConsumerState<HabitDetailScreen> {
     final double amount = habit.recent![Dates.ymd(day)] ?? 0;
     return [
       const SizedBox(height: 16),
-      Text(DateFormat('EEEE, MMMM d').format(day), textAlign: TextAlign.center),
+      Text(tr.longDay(day), textAlign: TextAlign.center),
       const SizedBox(height: 8),
       Row(
         children: [
           IconButton.filledTonal(
-            tooltip: 'Less',
+            tooltip: tr('Less'),
             onPressed: amount > 0 ? () => _checkIn(habit, day, -1) : null,
             icon: const Icon(Icons.remove),
           ),
@@ -246,7 +251,7 @@ class _HabitDetailScreenState extends ConsumerState<HabitDetailScreen> {
             ),
           ),
           IconButton.filledTonal(
-            tooltip: 'More',
+            tooltip: tr('More|amount'),
             onPressed: () => _checkIn(habit, day, 1),
             icon: const Icon(Icons.add),
           ),

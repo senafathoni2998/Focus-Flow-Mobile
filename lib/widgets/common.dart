@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/l10n.dart';
 import '../core/theme.dart';
 
 /// Shared small UI helpers used across screens.
@@ -9,7 +10,7 @@ void showError(BuildContext context, Object error) {
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
-        content: Text(error.toString()),
+        content: Text(tr.said(error.toString())),
         backgroundColor: Theme.of(context).colorScheme.error,
         behavior: SnackBarBehavior.floating,
       ),
@@ -45,13 +46,13 @@ class ErrorRetry extends StatelessWidget {
           children: [
             Icon(Icons.cloud_off_outlined, size: 48, color: Theme.of(context).colorScheme.error),
             const SizedBox(height: 12),
-            Text(message, textAlign: TextAlign.center),
+            Text(tr.said(message), textAlign: TextAlign.center),
             const SizedBox(height: 16),
             FilledButton.tonalIcon(
               style: AppTheme.tonal(context),
               onPressed: onRetry,
               icon: const Icon(Icons.refresh),
-              label: const Text('Retry'),
+              label: Text(tr('Retry')),
             ),
           ],
         ),
@@ -117,7 +118,7 @@ Future<bool> confirmDialog(
   BuildContext context, {
   required String title,
   required String message,
-  String confirmLabel = 'Delete',
+  String? confirmLabel,
   bool destructive = true,
 }) async {
   final result = await showDialog<bool>(
@@ -126,7 +127,7 @@ Future<bool> confirmDialog(
       title: Text(title),
       content: Text(message),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Cancel'))),
         FilledButton(
           style: destructive
               ? FilledButton.styleFrom(
@@ -134,7 +135,7 @@ Future<bool> confirmDialog(
                   foregroundColor: Theme.of(ctx).colorScheme.onError)
               : null,
           onPressed: () => Navigator.pop(ctx, true),
-          child: Text(confirmLabel),
+          child: Text(confirmLabel ?? tr('Delete')),
         ),
       ],
     ),
@@ -149,5 +150,5 @@ Future<bool> confirmDialog(
 /// the user closes the app, switches device, or wonders why the web app has not
 /// caught up.
 void showOfflineSaved(BuildContext context) {
-  showInfo(context, "Saved offline — will sync when you're back online");
+  showInfo(context, tr("Saved offline — will sync when you're back online"));
 }

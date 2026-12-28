@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
 
 /// The colours of a list or a tag, as on the web (`NameDialog.tsx`).
 const List<(String, String)> _colours = <(String, String)>[
@@ -68,8 +69,8 @@ class _NameDialogState extends State<_NameDialog> {
       setState(() {
         _busy = false;
         _said = e is ApiException && !e.hadResponse
-            ? 'No connection, so nothing was changed.'
-            : '$e';
+            ? tr('No connection, so nothing was changed.')
+            : tr.said('$e');
       });
     }
   }
@@ -78,13 +79,13 @@ class _NameDialogState extends State<_NameDialog> {
     final bool chosen = _color == value;
     void pick() => setState(() => _color = value);
     return Semantics(
-      label: label,
+      label: tr(label),
       button: true,
       selected: chosen,
       onTap: pick,
       excludeSemantics: true,
       child: Tooltip(
-        message: label,
+        message: tr(label),
         child: InkWell(
           onTap: pick,
           customBorder: const CircleBorder(),
@@ -104,7 +105,7 @@ class _NameDialogState extends State<_NameDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text('Edit ${widget.what}'),
+      title: Text(tr(widget.what == 'list' ? 'Edit list' : 'Edit tag')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -113,7 +114,8 @@ class _NameDialogState extends State<_NameDialog> {
             TextField(
               controller: _name,
               maxLength: 50,
-              decoration: InputDecoration(labelText: 'Name of the ${widget.what}'),
+              decoration: InputDecoration(
+                  labelText: tr(widget.what == 'list' ? 'Name of the list' : 'Name of the tag')),
               onChanged: (_) => setState(() => _said = ''),
               onSubmitted: (_) => _save(),
             ),
@@ -134,12 +136,12 @@ class _NameDialogState extends State<_NameDialog> {
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(true),
           style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-          child: Text('Delete ${widget.what}'),
+          child: Text(tr(widget.what == 'list' ? 'Delete list' : 'Delete tag')),
         ),
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(tr('Cancel'))),
         FilledButton(
           onPressed: _busy || _name.text.trim().isEmpty ? null : _save,
-          child: const Text('Save'),
+          child: Text(tr('Save')),
         ),
       ],
     );

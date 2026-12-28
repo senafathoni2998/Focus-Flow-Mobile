@@ -3,6 +3,7 @@ import '../models/habit.dart';
 import '../models/task.dart';
 import '../models/task_list.dart';
 import 'constants.dart';
+import 'l10n.dart';
 
 /// One search over what the phone holds, so nothing is asked of the server. What a
 /// hit says is as on the web (`actions/search.ts`).
@@ -84,8 +85,11 @@ List<SearchHit> searchAll(
       finished: (Task t) => t.isTerminal,
       hit: (Task t) => SearchHit(SearchKind.task, t.id, t.title,
           subtitle: titles[t.parentTaskId] != null
-              ? 'Step of ${titles[t.parentTaskId]}'
-              : kStatusLabels[t.status]),
+              ? tr('Step of {title}', {'title': titles[t.parentTaskId]})
+              : switch (kStatusLabels[t.status]) {
+                  final String status => tr(status),
+                  null => null,
+                }),
     ),
     ..._best<Goal>(
       goals.where((Goal g) => g.status != 'archived'),
@@ -93,7 +97,7 @@ List<SearchHit> searchAll(
       title: (Goal g) => g.title,
       finished: (Goal g) => g.status == 'achieved',
       hit: (Goal g) => SearchHit(SearchKind.goal, g.id, g.title,
-          subtitle: g.status == 'achieved' ? 'Achieved' : 'Active', icon: g.icon),
+          subtitle: tr(g.status == 'achieved' ? 'Achieved' : 'Active'), icon: g.icon),
     ),
     ..._best<Habit>(
       habits,

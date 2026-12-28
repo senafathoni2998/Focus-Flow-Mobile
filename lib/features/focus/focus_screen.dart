@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/dashboard_provider.dart';
@@ -54,14 +55,14 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
     final idle = s.phase == FocusPhase.idle;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Focus timer')),
+      appBar: AppBar(title: Text(tr('Focus timer'))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         children: [
           SegmentedButton<String>(
             segments: [
               for (final e in kFocusLabels.entries)
-                ButtonSegment(value: e.key, label: Text(e.value)),
+                ButtonSegment(value: e.key, label: Text(tr(e.value))),
             ],
             selected: {s.type},
             // Changing type mid-session would orphan the running row, so it is
@@ -104,7 +105,7 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
               ),
             ),
           ),
-          Text(kFocusLabels[s.type] ?? s.type,
+          Text(tr(kFocusLabels[s.type] ?? s.type),
               textAlign: TextAlign.center, style: TextStyle(color: scheme.outline)),
           const SizedBox(height: 28),
 
@@ -112,9 +113,9 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
             DropdownButtonFormField<String?>(
               initialValue: openTasks.any((t) => t.id == s.taskId) ? s.taskId : null,
               isExpanded: true, // or a long title pushes the arrow off the screen
-              decoration: const InputDecoration(labelText: 'Working on (optional)'),
+              decoration: InputDecoration(labelText: tr('Working on (optional)')),
               items: [
-                const DropdownMenuItem(value: null, child: Text('Nothing in particular')),
+                DropdownMenuItem(value: null, child: Text(tr('Nothing in particular'))),
                 ...openTasks.map(
                   (t) => DropdownMenuItem(
                     value: t.id,
@@ -133,7 +134,7 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
                   child: FilledButton.icon(
                     onPressed: s.busy ? null : ctrl.start,
                     icon: const Icon(Icons.play_arrow),
-                    label: Text(s.busy ? 'Starting…' : 'Start'),
+                    label: Text(tr(s.busy ? 'Starting…' : 'Start')),
                   ),
                 )
               else ...[
@@ -142,7 +143,7 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
                     style: AppTheme.tonal(context),
                     onPressed: s.phase == FocusPhase.running ? ctrl.pause : ctrl.resume,
                     icon: Icon(s.phase == FocusPhase.running ? Icons.pause : Icons.play_arrow),
-                    label: Text(s.phase == FocusPhase.running ? 'Pause' : 'Resume'),
+                    label: Text(tr(s.phase == FocusPhase.running ? 'Pause' : 'Resume')),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -150,7 +151,7 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
                   child: OutlinedButton.icon(
                     onPressed: ctrl.cancel,
                     icon: const Icon(Icons.stop),
-                    label: const Text('Stop'),
+                    label: Text(tr('Stop')),
                   ),
                 ),
               ],
@@ -163,13 +164,13 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    'With the screen off, Android can be minutes late to tell you that time is up.',
+                    tr('With the screen off, Android can be minutes late to tell you that time is up.'),
                     style: TextStyle(color: scheme.outline),
                   ),
                 ),
                 TextButton(
                   onPressed: ctrl.askToRingOnTime,
-                  child: const Text('Allow alarms'),
+                  child: Text(tr('Allow alarms')),
                 ),
               ],
             ),
@@ -177,26 +178,26 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
 
           if (s.error != null) ...[
             const SizedBox(height: 16),
-            Text(s.error!, style: TextStyle(color: scheme.error)),
+            Text(tr.said(s.error!), style: TextStyle(color: scheme.error)),
           ],
 
           const SizedBox(height: 28),
           const FocusToday(),
-          Text('Last 7 days', style: Theme.of(context).textTheme.titleMedium),
+          Text(tr('Last 7 days'), style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           ref.watch(recentSessionsProvider).when(
                 loading: () => const Padding(
                   padding: EdgeInsets.symmetric(vertical: 16),
                   child: Center(child: CircularProgressIndicator()),
                 ),
-                error: (e, _) => Text('Could not load recent sessions.',
+                error: (e, _) => Text(tr('Could not load recent sessions.'),
                     style: TextStyle(color: scheme.outline)),
                 data: (sessions) {
                   final done = sessions
                       .where((x) => x.status == 'completed' && x.type == 'pomodoro')
                       .toList();
                   if (done.isEmpty) {
-                    return Text('No completed pomodoros yet.',
+                    return Text(tr('No completed pomodoros yet.'),
                         style: TextStyle(color: scheme.outline));
                   }
                   final minutes = done.fold<int>(
@@ -204,7 +205,8 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
                     (a, x) => a + (x.elapsed?.inMinutes ?? 0),
                   );
                   return Text(
-                    '${done.length} pomodoro${done.length == 1 ? '' : 's'} · $minutes min',
+                    tr.count(done.length, '1 pomodoro · {min} min', '{n} pomodoros · {min} min',
+                        {'min': minutes}),
                     style: TextStyle(color: scheme.outline),
                   );
                 },

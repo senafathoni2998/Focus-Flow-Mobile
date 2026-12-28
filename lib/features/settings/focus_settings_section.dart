@@ -5,6 +5,7 @@ import '../../core/api_exception.dart';
 import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/session_provider.dart';
+import '../../core/l10n.dart';
 
 /// The name of each in `PATCH /auth/me`, its label, and the most that it can be.
 /// The least is one minute. As on the web.
@@ -66,7 +67,7 @@ class _FocusSettingsSectionState extends ConsumerState<FocusSettingsSection>
     final String text = _typed[key]!.text.trim();
     if (text.isEmpty && key == _goal) return null;
     final int? n = int.tryParse(text);
-    return n != null && n >= 1 && n <= most ? null : '1 to $most minutes';
+    return n != null && n >= 1 && n <= most ? null : tr('1 to {max} minutes', {'max': most});
   }
 
   Future<void> _save() async {
@@ -75,19 +76,19 @@ class _FocusSettingsSectionState extends ConsumerState<FocusSettingsSection>
       _saving = true;
       _said = '';
     });
-    String said = 'Saved';
+    String said = tr('Saved');
     try {
       await ref.read(authControllerProvider.notifier).saveProfile(<String, dynamic>{
         for (final (String key, _, _) in _fields) key: int.tryParse(_typed[key]!.text.trim()),
       });
     } on ApiException catch (e) {
       said = !e.hadResponse
-          ? 'No connection, so nothing was saved. Try again when you are online.'
+          ? tr('No connection, so nothing was saved. Try again when you are online.')
           : e.statusCode == 405 || e.statusCode == 404
-              ? 'The server has to be updated before this can be saved.'
-              : e.message;
+              ? tr('The server has to be updated before this can be saved.')
+              : tr.said(e.message);
     } catch (e) {
-      said = '$e';
+      said = tr.said('$e');
     }
     if (!mounted) return;
     setState(() {
@@ -113,9 +114,9 @@ class _FocusSettingsSectionState extends ConsumerState<FocusSettingsSection>
                 keyboardType: TextInputType.number,
                 onChanged: (_) => setState(() => _said = ''),
                 decoration: InputDecoration(
-                  labelText: label,
+                  labelText: tr(label),
                   errorText: _wrong(key, most),
-                  helperText: key == _goal ? 'Empty for no goal' : null,
+                  helperText: key == _goal ? tr('Empty for no goal') : null,
                 ),
               ),
             ),
@@ -124,7 +125,7 @@ class _FocusSettingsSectionState extends ConsumerState<FocusSettingsSection>
               padding: const EdgeInsets.only(bottom: 8),
               child: Semantics(liveRegion: true, child: Text(_said)),
             ),
-          FilledButton(onPressed: _saving ? null : _save, child: const Text('Save')),
+          FilledButton(onPressed: _saving ? null : _save, child: Text(tr('Save'))),
         ],
       ),
     );

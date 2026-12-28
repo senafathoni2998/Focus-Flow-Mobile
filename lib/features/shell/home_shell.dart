@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/dashboard_provider.dart';
 import '../../providers/goals_provider.dart';
@@ -203,14 +204,15 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     final queueState = ref.watch(queueStateProvider);
     final waiting = queueState != FlushState.running;
     final bannerText = failed > 0
-        ? "$failed change${failed == 1 ? '' : 's'} couldn't be saved"
+        ? tr.count(failed, "1 change couldn't be saved", "{n} changes couldn't be saved")
         : unsent > 0
             ? (queueState == FlushState.pausedAuth
-                ? '$unsent change${unsent == 1 ? '' : 's'} waiting — sign in to send'
+                ? tr.count(unsent, '1 change waiting — sign in to send',
+                    '{n} changes waiting — sign in to send')
                 : waiting
-                    ? 'Offline — $unsent change${unsent == 1 ? '' : 's'} waiting'
-                    : 'Sending $unsent change${unsent == 1 ? '' : 's'}…')
-            : 'Offline — showing saved data';
+                    ? tr.count(unsent, 'Offline — 1 change waiting', 'Offline — {n} changes waiting')
+                    : tr.count(unsent, 'Sending 1 change…', 'Sending {n} changes…'))
+            : tr('Offline — showing saved data');
 
     return Scaffold(
       body: Column(
@@ -247,7 +249,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
                             MaterialPageRoute(
                                 builder: (_) => const UnsentChangesScreen()),
                           ),
-                          child: const Text('View'),
+                          child: Text(tr('View')),
                         ),
                     ],
                   ),
@@ -268,32 +270,43 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
       bottomNavigationBar: MediaQuery.withClampedTextScaling(
         // A fifth of the width has room for "Upcoming" on one line and no more.
         // The labels say the same when held.
-        maxScaleFactor: (MediaQuery.sizeOf(context).width / 5 / 60).clamp(1.0, 1.3),
+        // "Mendatang" and "Kebiasaan" are a letter longer than "Upcoming".
+        maxScaleFactor:
+            (MediaQuery.sizeOf(context).width / 5 / (tr.isIndonesian ? 68 : 60)).clamp(1.0, 1.3),
+        child: Theme(
+        // And on a narrow phone they need the letters close together.
+        data: Theme.of(context).copyWith(
+            textTheme: Theme.of(context).textTheme.copyWith(
+                labelMedium: Theme.of(context)
+                    .textTheme
+                    .labelMedium
+                    ?.copyWith(letterSpacing: tr.isIndonesian ? 0 : null))),
         child: NavigationBar(
         selectedIndex: index,
         onDestinationSelected: _onSelect,
-        destinations: const [
+        destinations: [
           NavigationDestination(
-              icon: Icon(Icons.today_outlined),
-              selectedIcon: Icon(Icons.today),
-              label: 'Today'),
+              icon: const Icon(Icons.today_outlined),
+              selectedIcon: const Icon(Icons.today),
+              label: tr('Today')),
           NavigationDestination(
-              icon: Icon(Icons.date_range_outlined),
-              selectedIcon: Icon(Icons.date_range),
-              label: 'Upcoming'),
+              icon: const Icon(Icons.date_range_outlined),
+              selectedIcon: const Icon(Icons.date_range),
+              label: tr('Upcoming')),
           NavigationDestination(
-              icon: Icon(Icons.check_circle_outline),
-              selectedIcon: Icon(Icons.check_circle),
-              label: 'Tasks'),
+              icon: const Icon(Icons.check_circle_outline),
+              selectedIcon: const Icon(Icons.check_circle),
+              label: tr('Tasks')),
           NavigationDestination(
-              icon: Icon(Icons.local_fire_department_outlined),
-              selectedIcon: Icon(Icons.local_fire_department),
-              label: 'Habits'),
+              icon: const Icon(Icons.local_fire_department_outlined),
+              selectedIcon: const Icon(Icons.local_fire_department),
+              label: tr('Habits')),
           NavigationDestination(
-              icon: Icon(Icons.more_horiz),
-              selectedIcon: Icon(Icons.more_horiz),
-              label: 'More'),
+              icon: const Icon(Icons.more_horiz),
+              selectedIcon: const Icon(Icons.more_horiz),
+              label: tr('More')),
         ],
+        ),
         ),
       ),
     );

@@ -16,6 +16,7 @@ import 'quick_add_sheet.dart';
 import 'task_actions.dart';
 import 'task_editor_screen.dart';
 import 'tasks_drawer.dart';
+import '../../core/l10n.dart';
 
 class TasksScreen extends ConsumerStatefulWidget {
   const TasksScreen({super.key});
@@ -45,21 +46,21 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       for (final t in tags) {
         if (t.id == f.tagId) return '#${t.name}';
       }
-      return 'Tag';
+      return tr('Tag');
     }
     final listId = ref.watch(selectedListIdProvider);
-    if (listId == 'inbox') return 'Inbox';
+    if (listId == 'inbox') return tr('Inbox');
     if (listId != null) {
       final lists = ref.watch(allListsProvider);
       for (final l in lists) {
         if (l.id == listId) return l.name;
       }
-      return 'List';
+      return tr('List');
     }
     for (final h in kHorizons) {
-      if (h.key == f.horizon) return h.label;
+      if (h.key == f.horizon) return tr(h.label);
     }
-    return 'Tasks';
+    return tr('Tasks');
   }
 
   Future<void> _toggle(Task t) => toggleTask(context, ref, t);
@@ -93,8 +94,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             ? TextField(
                 controller: _searchCtrl,
                 autofocus: true,
-                decoration: const InputDecoration(
-                    hintText: 'Filter this view…', border: InputBorder.none),
+                decoration: InputDecoration(
+                    hintText: tr('Filter this view…'), border: InputBorder.none),
                 onChanged: (v) =>
                     ref.read(taskFilterProvider.notifier).state = filter.copyWith(search: v),
               )
@@ -116,7 +117,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             // and six labels crowd a 360dp screen — and this is where the intent
             // starts, since a pomodoro is usually run FOR a task.
             IconButton(
-              tooltip: 'Focus timer',
+              tooltip: tr('Focus timer'),
               icon: const Icon(Icons.timer_outlined),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const FocusScreen()),
@@ -125,7 +126,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             // Only what is used all the time has a button of its own: with more of
             // them the title was cut off on a phone.
             PopupMenuButton<String>(
-              tooltip: 'More options',
+              tooltip: tr('More options'),
               onSelected: (v) {
                 if (v.startsWith('view:')) {
                   setState(() => _view = TaskView.values.byName(v.substring(5)));
@@ -145,19 +146,19 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                   (TaskView.calendar, 'Calendar', Icons.calendar_month_outlined),
                   (TaskView.matrix, 'Matrix', Icons.grid_view_outlined),
                 ])
-                  _menuItem('view:${view.name}', _view == view ? Icons.check : icon, label),
+                  _menuItem('view:${view.name}', _view == view ? Icons.check : icon, tr(label)),
                 const PopupMenuDivider(),
                 // Narrows what is shown, where Search looks everywhere.
-                _menuItem('filter', Icons.filter_list, 'Filter this view'),
+                _menuItem('filter', Icons.filter_list, tr('Filter this view')),
                 _menuItem(
                   'completed',
                   filter.showCompleted ? Icons.visibility : Icons.visibility_off,
-                  filter.showCompleted ? 'Hide completed' : 'Show completed',
+                  tr(filter.showCompleted ? 'Hide completed' : 'Show completed'),
                 ),
                 const PopupMenuDivider(),
-                const PopupMenuItem(enabled: false, child: Text('Sort by')),
+                PopupMenuItem(enabled: false, child: Text(tr('Sort by'))),
                 for (final e in kSortOptions.entries)
-                  _menuItem(e.key, filter.sort == e.key ? Icons.check : Icons.sort, e.value),
+                  _menuItem(e.key, filter.sort == e.key ? Icons.check : Icons.sort, tr(e.value)),
               ],
             ),
           ],
@@ -166,7 +167,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       floatingActionButton: FloatingActionButton(
         heroTag: 'add on tasks',
         onPressed: () => QuickAddSheet.show(context),
-        tooltip: 'New task',
+        tooltip: tr('New task'),
         child: const Icon(Icons.add),
       ),
       body: async.when(
@@ -190,12 +191,12 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             onRefresh: () => ref.read(tasksControllerProvider.notifier).refresh(),
             child: visible.isEmpty && later == 0
                 ? ListView(
-                    children: const [
-                      SizedBox(height: 120),
+                    children: [
+                      const SizedBox(height: 120),
                       EmptyState(
                         icon: Icons.check_circle_outline,
-                        title: 'Nothing here',
-                        subtitle: 'Add a task with the + button, or pick another list.',
+                        title: tr('Nothing here'),
+                        subtitle: tr('Add a task with the + button, or pick another list.'),
                       ),
                     ],
                   )

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/chat_message.dart';
 import '../../providers/chat_provider.dart';
+import '../../core/l10n.dart';
 
 /// The AI assistant.
 ///
@@ -58,11 +59,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Assistant'),
+        title: Text(tr('Assistant')),
         actions: [
           if (messages.isNotEmpty)
             IconButton(
-              tooltip: 'Clear conversation',
+              tooltip: tr('Clear conversation'),
               icon: const Icon(Icons.delete_outline),
               onPressed: () => ref.read(chatControllerProvider.notifier).clear(),
             ),
@@ -93,9 +94,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       minLines: 1,
                       maxLines: 4,
                       textCapitalization: TextCapitalization.sentences,
-                      decoration: const InputDecoration(
-                        hintText: 'Ask, or tell it what to do…',
-                        border: OutlineInputBorder(),
+                      decoration: InputDecoration(
+                        hintText: tr('Ask, or tell it what to do…'),
+                        border: const OutlineInputBorder(),
                         isDense: true,
                       ),
                       onSubmitted: (_) => _send(),
@@ -137,8 +138,8 @@ class _Empty extends StatelessWidget {
             Icon(Icons.auto_awesome_outlined, size: 40, color: scheme.outline),
             const SizedBox(height: 12),
             Text(
-              'Ask about your tasks, or just say what you want done —\n'
-              '"add buy milk tomorrow", "what\'s overdue?", "I read 20 more pages".',
+              tr('Ask about your tasks, or just say what you want done —\n'
+                  '"add buy milk tomorrow", "what\'s overdue?", "I read 20 more pages".'),
               textAlign: TextAlign.center,
               style: TextStyle(color: scheme.outline),
             ),
@@ -175,7 +176,11 @@ class _Bubble extends StatelessWidget {
         child: message.pending
             ? const SizedBox(
                 width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-            : Text(message.content),
+            // What the assistant and the person said stays as it is. A failure is
+            // the app's to say, and so is the word that stands for no answer.
+            : Text(message.failed || (!mine && message.content == 'Done.')
+                ? tr.said(message.content)
+                : message.content),
       ),
     );
   }

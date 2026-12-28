@@ -2,6 +2,7 @@ import 'dart:math';
 
 import '../models/task.dart';
 import 'date_format.dart';
+import 'l10n.dart';
 
 /// Tasks that need a decision and not another day: put off again and again and
 /// late once more, late for a week, or without a day for a month. The rules of the web's
@@ -21,10 +22,10 @@ class Undecided {
 
 /// "9 days", "3 weeks", "2 months".
 String _ago(int days) => days < 14
-    ? '$days days'
+    ? tr('{n} days', {'n': days})
     : days < 60
-        ? '${days ~/ 7} weeks'
-        : '${days ~/ 30} months';
+        ? tr('{n} weeks', {'n': days ~/ 7})
+        : tr('{n} months', {'n': days ~/ 30});
 
 /// Those that have waited the longest first.
 List<Undecided> undecided(List<Task> tasks, DateTime today) {
@@ -47,9 +48,10 @@ List<Undecided> undecided(List<Task> tasks, DateTime today) {
 
     final int age = t.createdAt == null ? 0 : Dates.daysBetween(t.createdAt!, today);
     final String why = <String>[
-      if (putOff) 'Put off ${t.postponed} times',
-      if (late >= _lateDays) '${putOff ? 'late' : 'Late'} for ${_ago(late)}',
-      if (due == null && !putOff) 'Here for ${_ago(age)} without a day',
+      if (putOff) tr('Put off {n} times', {'n': t.postponed}),
+      if (late >= _lateDays)
+        tr(putOff ? 'late for {time}' : 'Late for {time}', {'time': _ago(late)}),
+      if (due == null && !putOff) tr('Here for {time} without a day', {'time': _ago(age)}),
     ].join(', ');
     final double weight = t.postponed * _lateDays + late + (due == null ? age / 4 : 0);
     found.add((found.length, Undecided(t, why, weight)));

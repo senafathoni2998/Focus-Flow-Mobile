@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
 import '../../core/date_format.dart';
 import '../../core/recurrence.dart';
@@ -17,11 +16,12 @@ import '../../providers/today_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
 import 'task_actions.dart';
+import '../../core/l10n.dart';
 
 /// Weeks ahead, as on the web.
 const int _weeks = 4;
 
-String _shortDay(DateTime day) => DateFormat('EEE, MMM d').format(day);
+String _shortDay(DateTime day) => tr.day(day);
 
 /// The next seven days as time: what is planned, what there is room for, and what
 /// has no day yet. All of the tasks, whatever the list shows.
@@ -64,11 +64,11 @@ class _WeekViewState extends ConsumerState<WeekView> {
       if (_moved.isNotEmpty) return;
       showInfo(
           context,
-          week.days.any((PlannedDay d) => d.minutes > d.room)
+          tr(week.days.any((PlannedDay d) => d.minutes > d.room)
               ? 'Nothing could be moved. What is there has to stay, or fits on no other day.'
               : week.waiting.any((Task t) => timeLeft(t) == null)
                   ? 'Every day has room. A task without a day gets one once it says how long it takes.'
-                  : 'Every day has room for what is on it.');
+                  : 'Every day has room for what is on it.'));
       return;
     }
     final TasksController tasks = ref.read(tasksControllerProvider.notifier);
@@ -81,8 +81,9 @@ class _WeekViewState extends ConsumerState<WeekView> {
           m.task.id: (
             m.to!,
             switch (m.task.dueDate) {
-              null => 'had no day',
-              final DateTime was => 'was ${_shortDay(was.isBefore(today) ? today : was)}',
+              null => tr('had no day'),
+              final DateTime was =>
+                tr('was {day}', {'day': _shortDay(was.isBefore(today) ? today : was)}),
             },
           ),
       };
@@ -92,7 +93,9 @@ class _WeekViewState extends ConsumerState<WeekView> {
       asOne(changes, undoing: () {
         if (mounted) setState(() => _moved = <String, (DateTime, String)>{});
       }),
-      moves.length == 1 ? 'Moved "${moves.single.task.title}"' : 'Moved ${moves.length} tasks',
+      moves.length == 1
+          ? tr('Moved "{title}"', {'title': moves.single.task.title})
+          : tr('Moved {n} tasks', {'n': moves.length}),
     ));
   }
 
@@ -106,8 +109,10 @@ class _WeekViewState extends ConsumerState<WeekView> {
         pending: ref.watch(taskPendingStateProvider)[task.id],
         note: <String>[
           left == null
-              ? 'No time yet'
-              : '${Dates.minutes(left)}${left < task.timeEstimateMin! ? ' left' : ''}',
+              ? tr('No time yet')
+              : left < task.timeEstimateMin!
+                  ? tr('{time} left', {'time': Dates.minutes(left)})
+                  : Dates.minutes(left),
           // Only while it is where it was put.
           if (moved != null && task.dueDate == moved.$1) moved.$2,
         ].join(' · '),
@@ -140,7 +145,7 @@ class _WeekViewState extends ConsumerState<WeekView> {
               children: [
                 Expanded(child: Text(task.title, style: light)),
                 const SizedBox(width: 8),
-                Text(minutes == null || minutes == 0 ? 'Repeats' : Dates.minutes(minutes),
+                Text(minutes == null || minutes == 0 ? tr('Repeats') : Dates.minutes(minutes),
                     style: light),
               ],
             ),
@@ -155,12 +160,13 @@ class _WeekViewState extends ConsumerState<WeekView> {
     final bool now = d.day == today;
     final int over = d.minutes - d.room;
     final String full = over > 0
-        ? '${Dates.minutes(over)} too much'
+        ? tr('{time} too much', {'time': Dates.minutes(over)})
         : d.room == 0
-            ? (now ? 'The day is over' : 'Day off')
+            ? tr(now ? 'The day is over' : 'Day off')
             : d.minutes == 0
-                ? '${Dates.minutes(d.room)} ${now ? 'left' : 'free'}'
-                : '${Dates.minutes(d.minutes)} of ${Dates.minutes(d.room)}${now ? ' left' : ''}';
+                ? tr(now ? '{time} left' : '{time} free', {'time': Dates.minutes(d.room)})
+                : tr(now ? '{time} of {room} left' : '{time} of {room}',
+                    {'time': Dates.minutes(d.minutes), 'room': Dates.minutes(d.room)});
     return Padding(
       padding: const EdgeInsets.only(top: 8, bottom: 8),
       child: Column(
@@ -172,9 +178,9 @@ class _WeekViewState extends ConsumerState<WeekView> {
               spacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text(now ? 'Today' : DateFormat.E().format(d.day),
+                Text(now ? tr('Today') : tr.shortWeekday(d.day),
                     style: TextStyle(color: now ? scheme.primary : scheme.onSurfaceVariant)),
-                Text(DateFormat.MMMd().format(d.day),
+                Text(tr.date(d.day),
                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
               ],
             ),
@@ -228,19 +234,19 @@ class _WeekViewState extends ConsumerState<WeekView> {
         Row(
           children: [
             IconButton(
-              tooltip: 'Earlier week',
+              tooltip: tr('Earlier week'),
               onPressed: _on == 0 ? null : () => setState(() => _on--),
               icon: const Icon(Icons.chevron_left),
             ),
             Expanded(
               child: Text(
-                '${DateFormat.MMMd().format(week.days.first.day)} to '
-                '${DateFormat.MMMd().format(week.days.last.day)}',
+                tr('{from} to {to}',
+                    {'from': tr.date(week.days.first.day), 'to': tr.date(week.days.last.day)}),
                 textAlign: TextAlign.center,
               ),
             ),
             IconButton(
-              tooltip: 'Later week',
+              tooltip: tr('Later week'),
               onPressed: _on == _weeks - 1 ? null : () => setState(() => _on++),
               icon: const Icon(Icons.chevron_right),
             ),
@@ -253,7 +259,7 @@ class _WeekViewState extends ConsumerState<WeekView> {
                 minimumSize: const WidgetStatePropertyAll<Size>(Size(0, 48))),
             onPressed: () => _arrange(week, today),
             icon: const Icon(Icons.auto_fix_high),
-            label: const Text('Arrange'),
+            label: Text(tr('Arrange')),
           ),
         ),
         for (final PlannedDay d in week.days) ...[
@@ -264,7 +270,7 @@ class _WeekViewState extends ConsumerState<WeekView> {
         const SizedBox(height: 16),
         Semantics(
           header: true,
-          child: Text('Without a day ${week.waiting.length}',
+          child: Text('${tr('Without a day')} ${week.waiting.length}',
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
         ),
         const SizedBox(height: 8),

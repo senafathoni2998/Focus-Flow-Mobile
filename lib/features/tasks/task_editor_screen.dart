@@ -19,6 +19,7 @@ import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
 import 'repeat_fields.dart';
 import 'task_actions.dart';
+import '../../core/l10n.dart';
 
 /// Create or edit a task. Passing [task] switches to edit mode (adds the subtasks
 /// section + a delete action).
@@ -166,7 +167,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   bool _addTag(String raw) {
     final name = raw.trim();
     if (name.length > 50) {
-      showError(context, 'A tag can have at most 50 characters.');
+      showError(context, tr('A tag can have at most {n} characters.', {'n': 50}));
       return false;
     }
     if (name.isNotEmpty) {
@@ -229,7 +230,10 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
       return othersAdded;
     } catch (e) {
       // By name, because the box may hold the next one already.
-      if (mounted) showError(context, '"$title" was not added. $e');
+      if (mounted) {
+        showError(context,
+            tr('"{title}" was not added. {error}', {'title': title, 'error': tr.said('$e')}));
+      }
       return false;
     } finally {
       if (_adding?.$1 == title) _adding = null;
@@ -239,14 +243,14 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   Future<void> _save() async {
     final title = _title.text.trim();
     if (title.isEmpty) {
-      showError(context, 'Title is required');
+      showError(context, tr('Title is required'));
       return;
     }
     // A tag typed but not confirmed with the plus button is still on the screen,
     // so it is part of what is being saved.
     if (!_addTag(_tagInput.text)) return;
     if (_repeatWrong) {
-      showError(context, 'Check the numbers under Repeat.');
+      showError(context, tr('Check the numbers under Repeat.'));
       return;
     }
     final String? listId = _listFor(_listId);
@@ -314,7 +318,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   void _deleteTask() {
     final TaskChange change =
         ref.read(tasksControllerProvider.notifier).remove(widget.task!.id);
-    unawaited(announceChange(context, change, 'Deleted "${widget.task!.title}"'));
+    unawaited(announceChange(context, change, tr('Deleted "{title}"', {'title': widget.task!.title})));
     Navigator.of(context).pop();
   }
 
@@ -330,11 +334,11 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_isEdit ? 'Edit task' : 'New task'),
+        title: Text(tr(_isEdit ? 'Edit task' : 'New task')),
         actions: [
           if (_isEdit)
             IconButton(
-              tooltip: 'Delete',
+              tooltip: tr('Delete'),
               onPressed: _deleteTask,
               icon: const Icon(Icons.delete_outline),
             ),
@@ -346,23 +350,23 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           TextField(
             controller: _title,
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(labelText: 'Title'),
+            decoration: InputDecoration(labelText: tr('Title')),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _desc,
             minLines: 2,
             maxLines: 5,
-            decoration: const InputDecoration(labelText: 'Description'),
+            decoration: InputDecoration(labelText: tr('Description')),
           ),
           const SizedBox(height: 20),
-          _label('Priority'),
+          _label(tr('Priority')),
           Wrap(
             spacing: 8,
             children: kTaskPriorities.map((p) {
               final selected = _priority == p;
               return ChoiceChip(
-                label: Text(kPriorityLabels[p]!),
+                label: Text(tr(kPriorityLabels[p]!)),
                 selected: selected,
                 // The tick would lie over the flag.
                 showCheckmark: false,
@@ -372,14 +376,14 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             }).toList(),
           ),
           const SizedBox(height: 20),
-          _label('Due date'),
+          _label(tr('Due date')),
           Row(
             children: [
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: _pickDueDate,
                   icon: const Icon(Icons.event),
-                  label: Text(_dueDate != null ? Dates.dayLabel(_dueDate!) : 'No date'),
+                  label: Text(_dueDate != null ? Dates.dayLabel(_dueDate!) : tr('No date')),
                 ),
               ),
               if (_dueDate != null && _repeat == null)
@@ -390,26 +394,26 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             ],
           ),
           const SizedBox(height: 20),
-          _label('Not before'),
+          _label(tr('Not before')),
           Row(
             children: [
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: _pickStartDate,
                   icon: const Icon(Icons.hourglass_empty),
-                  label: Text(_startDate != null ? Dates.dayLabel(_startDate!) : 'Any day'),
+                  label: Text(_startDate != null ? Dates.dayLabel(_startDate!) : tr('Any day')),
                 ),
               ),
               if (_startDate != null)
                 IconButton(
-                  tooltip: 'Clear not before',
+                  tooltip: tr('Clear not before'),
                   onPressed: () => setState(() => _startDate = null),
                   icon: const Icon(Icons.clear),
                 ),
             ],
           ),
           const SizedBox(height: 20),
-          _label('Repeat'),
+          _label(tr('Repeat')),
           RepeatFields(
             value: _repeat,
             day: _dueDate ?? ref.watch(todayProvider),
@@ -417,7 +421,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             onWrong: (bool wrong) => _repeatWrong = wrong,
           ),
           const SizedBox(height: 20),
-          _label('List'),
+          _label(tr('List')),
           DropdownButtonFormField<String?>(
             // Guard against a stale/deleted list id (e.g. the list was removed, or
             // `lists` hasn't loaded yet): DropdownButton asserts the value matches
@@ -426,13 +430,13 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             isExpanded: true, // or a long name pushes the arrow off the screen
             decoration: const InputDecoration(),
             items: [
-              const DropdownMenuItem(value: null, child: Text('Inbox')),
+              DropdownMenuItem(value: null, child: Text(tr('Inbox'))),
               ...lists.map((l) => DropdownMenuItem(value: l.id, child: _oneLine(l.name))),
             ],
             onChanged: (v) => setState(() => _listId = v),
           ),
           const SizedBox(height: 20),
-          _label('Goal'),
+          _label(tr('Goal')),
           DropdownButtonFormField<String?>(
             // Guard against a goal id that's absent from the active-goals list
             // (e.g. the linked goal was archived), which would trip the dropdown's
@@ -441,13 +445,13 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             isExpanded: true,
             decoration: const InputDecoration(),
             items: [
-              const DropdownMenuItem(value: null, child: Text('None')),
+              DropdownMenuItem(value: null, child: Text(tr('None'))),
               ...goals.map((g) => DropdownMenuItem(value: g.id, child: _oneLine('${g.icon} ${g.title}'))),
             ],
             onChanged: (v) => setState(() => _goalId = v),
           ),
           const SizedBox(height: 20),
-          _label('Tags'),
+          _label(tr('Tags')),
           if (_tags.isNotEmpty)
             Wrap(
               spacing: 8,
@@ -461,7 +465,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           TextField(
             controller: _tagInput,
             decoration: InputDecoration(
-              hintText: 'Add a tag',
+              hintText: tr('Add a tag'),
               suffixIcon: IconButton(icon: const Icon(Icons.add), onPressed: () => _addTag(_tagInput.text)),
             ),
             onSubmitted: _addTag,
@@ -476,7 +480,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             ),
           ],
           const SizedBox(height: 20),
-          _label('Reminders'),
+          _label(tr('Reminders')),
           ..._reminders.asMap().entries.map((e) => ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -492,7 +496,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             child: TextButton.icon(
               onPressed: _addReminder,
               icon: const Icon(Icons.add_alarm),
-              label: const Text('Add reminder'),
+              label: Text(tr('Add reminder')),
             ),
           ),
           if (_isEdit) ...[
@@ -512,7 +516,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           onPressed: _saving ? null : _save,
           child: _saving
               ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2))
-              : Text(_isEdit ? 'Save changes' : 'Create task'),
+              : Text(tr(_isEdit ? 'Save changes' : 'Create task')),
         ),
       ),
     );
@@ -547,7 +551,7 @@ class _SubtasksSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Subtasks', style: TextStyle(fontWeight: FontWeight.w600)),
+        Text(tr('Subtasks'), style: const TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 4),
         ...subs.map((s) => ListTile(
               dense: true,
@@ -569,7 +573,7 @@ class _SubtasksSection extends ConsumerWidget {
                 onPressed: () => unawaited(announceChange(
                     context,
                     ref.read(tasksControllerProvider.notifier).remove(s.id),
-                    'Deleted "${s.title}"')),
+                    tr('Deleted "{title}"', {'title': s.title}))),
               ),
             )),
         Row(
@@ -577,7 +581,7 @@ class _SubtasksSection extends ConsumerWidget {
             Expanded(
               child: TextField(
                 controller: input,
-                decoration: const InputDecoration(hintText: 'Add a subtask', isDense: true),
+                decoration: InputDecoration(hintText: tr('Add a subtask'), isDense: true),
                 onSubmitted: (_) => onAdd(),
               ),
             ),

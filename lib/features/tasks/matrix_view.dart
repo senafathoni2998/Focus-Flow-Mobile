@@ -7,6 +7,7 @@ import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/today_provider.dart';
 import 'task_actions.dart';
+import '../../core/l10n.dart';
 
 /// Eisenhower matrix, ported from the web `TaskMatrixView`.
 ///
@@ -115,8 +116,8 @@ class _QuadrantSection extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(spec.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  Text(spec.subtitle,
+                  Text(tr(spec.title), style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text(tr(spec.subtitle),
                       style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
                 ],
               ),
@@ -136,7 +137,7 @@ class _QuadrantSection extends StatelessWidget {
         if (tasks.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text('Nothing here', style: TextStyle(color: scheme.outline, fontSize: 13)),
+            child: Text(tr('Nothing here'), style: TextStyle(color: scheme.outline, fontSize: 13)),
           )
         else
           for (final t in tasks) ...[

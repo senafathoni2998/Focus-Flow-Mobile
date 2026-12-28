@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import 'l10n.dart';
+
 /// The button on a reminder, and how long it puts it off.
 const String _snooze = 'snooze';
 const Duration _later = Duration(minutes: 10);
@@ -26,6 +28,11 @@ Future<void> onNotificationAction(NotificationResponse response) async {
     return;
   }
   if (said is! Map) return;
+  // This isolate has not read what was chosen in Settings; the reminder says.
+  final Object? lang = said['lang'];
+  final LanguageChoice? spoken =
+      LanguageChoice.values.where((LanguageChoice c) => c.name == lang).firstOrNull;
+  if (spoken != null) L10n.choice = spoken;
   await NotificationService.instance.putOff(id, '${said['title']}', '${said['body']}');
 }
 
@@ -50,16 +57,17 @@ class NotificationService {
   static final NotificationService instance = NotificationService._();
 
   static const _channelId = 'focusflow_reminders';
-  static const _channelName = 'Task reminders';
-  static const _channelDescription = 'Alerts for tasks whose reminder time has arrived.';
 
   /// Below every id that [notificationIdFor] makes.
   static const _timerId = -1;
-  static const _timer = NotificationDetails(
+  // Made each time, for their words are in the language of the moment.
+  static NotificationDetails get _timer => NotificationDetails(
     android: AndroidNotificationDetails(
       'focusflow_timer',
-      'Focus timer',
-      channelDescription: 'Tells you when a focus session or a break is over.',
+      tr('Focus timer'),
+      channelDescription: tr('Tells you when a focus session or a break is over.'),
+      // Or the channel would keep the name that it was first made with.
+      channelAction: AndroidNotificationChannelAction.update,
       importance: Importance.high,
       priority: Priority.high,
       // "Do not disturb" lets alarms through unless told otherwise, and people turn
@@ -70,22 +78,27 @@ class NotificationService {
     ),
   );
 
-  static const _reminder = NotificationDetails(
+  static NotificationDetails get _reminder => NotificationDetails(
     android: AndroidNotificationDetails(
       _channelId,
-      _channelName,
-      channelDescription: _channelDescription,
+      tr('Task reminders'),
+      channelDescription: tr('Alerts for tasks whose reminder time has arrived.'),
+      channelAction: AndroidNotificationChannelAction.update,
       importance: Importance.high,
       priority: Priority.high,
       actions: <AndroidNotificationAction>[
-        AndroidNotificationAction(_snooze, 'In 10 minutes'),
+        AndroidNotificationAction(_snooze, tr('In 10 minutes')),
       ],
     ),
   );
 
   /// What [onNotificationAction] needs to show it again.
   static String _payload(String title, String body) =>
-      jsonEncode(<String, String>{'title': title, 'body': body});
+      jsonEncode(<String, String>{
+        'title': title,
+        'body': body,
+        if (tr.isIndonesian || L10n.choice != LanguageChoice.phone) 'lang': tr.code,
+      });
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   bool _ready = false;
@@ -131,8 +144,10 @@ class NotificationService {
     required String body,
   }) async {
     if (!_ready) return;
+    // The title is the app's own. The body is the task, as somebody typed it.
+    final String heading = tr.said(title);
     try {
-      await _plugin.show(id, title, body, _reminder, payload: _payload(title, body));
+      await _plugin.show(id, heading, body, _reminder, payload: _payload(heading, body));
     } catch (e) {
       debugPrint('[notifications] show failed: $e');
     }
@@ -159,21 +174,25 @@ class NotificationService {
 
   /// Take back what is still in the shade, for it names the tasks of whoever
   /// has just signed out.
-  Future<void> clear() => _inTurn('clear', _plugin.cancelAll);
+  Future<void> clear() {
+    _set = null;
+    return _inTurn('clear', _plugin.cancelAll);
+  }
 
   /// Say that the timer is over at [end], by Android itself, so also when the app is
   /// closed by then. There is one timer: this takes the place of the one before, and
   /// takes back what that one said.
-  Future<void> ringAt(DateTime end, {required String title, required String body}) =>
-      _inTurn('ringAt', () async {
+  Future<void> ringAt(DateTime end, {required String title, required String body}) {
+    _set = (end, title, body);
+    return _inTurn('ringAt', () async {
         await init();
         if (!_ready) return;
         await _plugin.cancel(_timerId);
         _refused = true;
         await _plugin.zonedSchedule(
           _timerId,
-          title,
-          body,
+          tr.said(title),
+          tr.said(body),
           // The plugin leaves out what is less than a second. Not before the end, then.
           tz.TZDateTime.fromMillisecondsSinceEpoch(
               tz.UTC, (end.microsecondsSinceEpoch + 999999) ~/ 1000000 * 1000),
@@ -186,22 +205,38 @@ class NotificationService {
         );
         _refused = false;
       });
+  }
+
+  /// What [ringAt] was last asked to say, in English.
+  (DateTime, String, String)? _set;
+
+  /// The language has changed: hand Android the words again.
+  Future<void> sayAgain() {
+    final (DateTime, String, String)? set = _set;
+    if (set == null || !set.$1.isAfter(DateTime.now())) return Future<void>.value();
+    return ringAt(set.$1, title: set.$2, body: set.$3);
+  }
 
   /// Say it now, unless Android has: without leave for exact alarms it can be
   /// minutes late, while the app, if it is open, sees the time.
-  Future<void> ringNow({required String title, required String body}) =>
-      _inTurn('ringNow', () async {
+  Future<void> ringNow({required String title, required String body}) {
+    _set = null;
+    return _inTurn('ringNow', () async {
         await init();
         if (!_ready) return;
         final List<PendingNotificationRequest> waiting =
             await _plugin.pendingNotificationRequests();
         if (!_refused && !waiting.any((PendingNotificationRequest p) => p.id == _timerId)) return;
         await _plugin.cancel(_timerId);
-        await _plugin.show(_timerId, title, body, _timer);
+        await _plugin.show(_timerId, tr.said(title), tr.said(body), _timer);
       });
+  }
 
   /// Paused or stopped.
-  Future<void> dontRing() => _inTurn('dontRing', () => _plugin.cancel(_timerId));
+  Future<void> dontRing() {
+    _set = null;
+    return _inTurn('dontRing', () => _plugin.cancel(_timerId));
+  }
 
   /// Whether Android would not take the last [ringAt].
   bool _refused = false;

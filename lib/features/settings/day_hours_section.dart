@@ -3,10 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/number_input.dart';
-import '../../core/recurrence.dart' show kWeekdayNames;
 import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/session_provider.dart';
+import '../../core/l10n.dart';
 
 List<String> _texts(FocusSettings s) =>
     <String>[for (final int m in s.dayMinutes) numberToEdit((m * 100 / 60).round() / 100)];
@@ -53,19 +53,19 @@ class _DayHoursSectionState extends ConsumerState<DayHoursSection>
       _saving = true;
       _said = '';
     });
-    String said = 'Saved';
+    String said = tr('Saved');
     try {
       await ref
           .read(authControllerProvider.notifier)
           .saveProfile(<String, dynamic>{'dayMinutes': minutes.cast<int>()});
     } on ApiException catch (e) {
       said = !e.hadResponse
-          ? 'No connection, so nothing was saved. Try again when you are online.'
+          ? tr('No connection, so nothing was saved. Try again when you are online.')
           : e.statusCode == 405 || e.statusCode == 404
-              ? 'The server has to be updated before this can be saved.'
-              : e.message;
+              ? tr('The server has to be updated before this can be saved.')
+              : tr.said(e.message);
     } catch (e) {
-      said = '$e';
+      said = tr.said('$e');
     }
     if (!mounted) return;
     setState(() {
@@ -92,7 +92,7 @@ class _DayHoursSectionState extends ConsumerState<DayHoursSection>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('How long you can work on tasks, not how long the day is.'),
+          Text(tr('How long you can work on tasks, not how long the day is.')),
           const SizedBox(height: 12),
           for (int d = 0; d < 7; d++)
             Padding(
@@ -102,8 +102,8 @@ class _DayHoursSectionState extends ConsumerState<DayHoursSection>
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 onChanged: (_) => setState(() => _said = ''),
                 decoration: InputDecoration(
-                  labelText: '${kWeekdayNames[d]} (hours)',
-                  errorText: _read(d) == null ? '0 to 24 hours' : null,
+                  labelText: tr('{day} (hours)', {'day': tr.weekdayName(d)}),
+                  errorText: _read(d) == null ? tr('0 to 24 hours') : null,
                 ),
               ),
             ),
@@ -112,7 +112,7 @@ class _DayHoursSectionState extends ConsumerState<DayHoursSection>
               padding: const EdgeInsets.only(bottom: 8),
               child: Semantics(liveRegion: true, child: Text(_said)),
             ),
-          FilledButton(onPressed: _saving ? null : _save, child: const Text('Save hours')),
+          FilledButton(onPressed: _saving ? null : _save, child: Text(tr('Save hours'))),
         ],
       ),
     );

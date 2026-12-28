@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../search/search_screen.dart';
 import '../shell/shell_page.dart';
@@ -12,7 +13,7 @@ class MoreScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('More'), actions: [SearchScreen.button(context)]),
+      appBar: AppBar(title: Text(tr('More')), actions: [SearchScreen.button(context)]),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
         children: [
@@ -27,7 +28,7 @@ class MoreScreen extends StatelessWidget {
                   ListTile(
                     minTileHeight: 56,
                     leading: Icon(page.icon),
-                    title: Text(page.label),
+                    title: Text(tr(page.label)),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => ShellPage.open(context, page),
                   ),

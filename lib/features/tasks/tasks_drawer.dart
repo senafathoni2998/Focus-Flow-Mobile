@@ -18,6 +18,7 @@ import '../../providers/lists_provider.dart';
 import '../../providers/saved_filters_provider.dart';
 import '../../providers/tags_provider.dart';
 import '../../widgets/common.dart';
+import '../../core/l10n.dart';
 
 class TasksDrawer extends ConsumerWidget {
   const TasksDrawer({super.key});
@@ -56,12 +57,12 @@ class TasksDrawer extends ConsumerWidget {
                 ],
               ),
             ),
-            _sectionLabel(context, 'Smart Lists'),
+            _sectionLabel(context, tr('Smart Lists')),
             for (final h in kHorizons)
               ListTile(
                 dense: true,
                 leading: Icon(h.icon),
-                title: Text(h.label),
+                title: Text(tr(h.label)),
                 trailing: (counts[h.key] ?? 0) > 0
                     ? _Badge(count: counts[h.key]!)
                     : null,
@@ -70,11 +71,11 @@ class TasksDrawer extends ConsumerWidget {
                 onTap: () => setFilter(filter.copyWith(horizon: h.key, listId: null, tagId: null)),
               ),
             const Divider(),
-            _sectionLabel(context, 'Lists'),
+            _sectionLabel(context, tr('Lists')),
             ListTile(
               dense: true,
               leading: const Icon(Icons.inbox_outlined),
-              title: const Text('Inbox'),
+              title: Text(tr('Inbox')),
               selected: filter.listId == 'inbox',
               selectedTileColor: scheme.secondaryContainer,
               onTap: () => setFilter(filter.copyWith(horizon: 'all', listId: 'inbox', tagId: null)),
@@ -88,7 +89,7 @@ class TasksDrawer extends ConsumerWidget {
                 selectedTileColor: scheme.secondaryContainer,
                 onTap: () => setFilter(filter.copyWith(horizon: 'all', listId: l.id, tagId: null)),
                 trailing: IconButton(
-                  tooltip: 'Edit list ${l.name}',
+                  tooltip: tr('Edit list {name}', {'name': l.name}),
                   icon: const Icon(Icons.edit_outlined, size: 18),
                   onPressed: () => _editList(context, ref, l),
                 ),
@@ -97,12 +98,12 @@ class TasksDrawer extends ConsumerWidget {
             ListTile(
               dense: true,
               leading: const Icon(Icons.add),
-              title: const Text('New list'),
+              title: Text(tr('New list')),
               onTap: () => _createList(context, ref),
             ),
             ListTile(
               leading: const Icon(Icons.auto_awesome_outlined),
-              title: const Text('Assistant'),
+              title: Text(tr('Assistant')),
               onTap: () {
                 Navigator.pop(context);
                 Navigator.of(context).push(
@@ -111,7 +112,7 @@ class TasksDrawer extends ConsumerWidget {
               },
             ),
             const Divider(),
-            _sectionLabel(context, 'Saved views'),
+            _sectionLabel(context, tr('Saved views')),
             ...ref.watch(savedFiltersControllerProvider).when(
               loading: () => const [
                 Padding(
@@ -122,7 +123,7 @@ class TasksDrawer extends ConsumerWidget {
               error: (e, _) => [
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: Text('Could not load saved views.',
+                  child: Text(tr('Could not load saved views.'),
                       style: TextStyle(color: Theme.of(context).colorScheme.outline)),
                 ),
               ],
@@ -138,8 +139,9 @@ class TasksDrawer extends ConsumerWidget {
                     onTap: () => setFilter(decodeFilter(v.query, base: filter)),
                     onLongPress: () async {
                       final ok = await confirmDialog(context,
-                          title: 'Delete saved view',
-                          message: 'Delete "${v.name}"? Your tasks are not affected.');
+                          title: tr('Delete saved view'),
+                          message: tr('Delete "{name}"? Your tasks are not affected.',
+                              {'name': v.name}));
                       if (!ok) return;
                       try {
                         await ref.read(savedFiltersControllerProvider.notifier).delete(v.id);
@@ -153,12 +155,12 @@ class TasksDrawer extends ConsumerWidget {
             ListTile(
               dense: true,
               leading: const Icon(Icons.bookmark_add_outlined),
-              title: const Text('Save current view'),
+              title: Text(tr('Save current view')),
               onTap: () => _saveCurrentView(context, ref, filter),
             ),
             if (tags.isNotEmpty) ...[
               const Divider(),
-              _sectionLabel(context, 'Tags'),
+              _sectionLabel(context, tr('Tags')),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                 child: Wrap(
@@ -179,7 +181,7 @@ class TasksDrawer extends ConsumerWidget {
                           // The pencil that lists have. A chip's one button beside
                           // itself is called the delete button.
                           deleteIcon: const Icon(Icons.edit_outlined, size: 18),
-                          deleteButtonTooltipMessage: 'Edit tag ${tag.name}',
+                          deleteButtonTooltipMessage: tr('Edit tag {name}', {'name': tag.name}),
                           onDeleted: () => _editTag(context, ref, tag),
                         ),
                       ),
@@ -202,7 +204,7 @@ class TasksDrawer extends ConsumerWidget {
       color: l.color,
       save: (String? name, String? color) async {
         if (isLocalId(l.id)) {
-          throw ApiException('This list has not been sent yet, so it cannot be changed.',
+          throw ApiException(tr('This list has not been sent yet, so it cannot be changed.'),
               hadResponse: true);
         }
         await lists.update(l.id, name: name, color: color);
@@ -210,7 +212,8 @@ class TasksDrawer extends ConsumerWidget {
     );
     if (!delete || !context.mounted) return;
     final ok = await confirmDialog(context,
-        title: 'Delete list', message: 'Delete "${l.name}"? Its tasks move to the Inbox.');
+        title: tr('Delete list'),
+        message: tr('Delete "{name}"? Its tasks move to the Inbox.', {'name': l.name}));
     if (!ok) return;
     try {
       final outcome = await lists.delete(l.id);
@@ -234,7 +237,8 @@ class TasksDrawer extends ConsumerWidget {
     );
     if (!delete || !context.mounted) return;
     final ok = await confirmDialog(context,
-        title: 'Delete tag', message: 'Delete #${tag.name}? It will be removed from all tasks.');
+        title: tr('Delete tag'),
+        message: tr('Delete #{name}? It will be removed from all tasks.', {'name': tag.name}));
     if (!ok) return;
     try {
       await tags.delete(tag.id);
@@ -251,18 +255,18 @@ class TasksDrawer extends ConsumerWidget {
     final name = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('New list'),
+        title: Text(tr('New list')),
         content: TextField(
           controller: ctrl,
           autofocus: true,
-          decoration: const InputDecoration(hintText: 'List name'),
+          decoration: InputDecoration(hintText: tr('List name')),
           onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Cancel'))),
           FilledButton(
               onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-              child: const Text('Create')),
+              child: Text(tr('Create'))),
         ],
       ),
     );
@@ -310,26 +314,27 @@ class _Badge extends StatelessWidget {
 /// Today" is actionable, "could not save" is not.
 Future<void> _saveCurrentView(BuildContext context, WidgetRef ref, TaskFilter filter) async {
   if (isLocalId(filter.listId ?? '')) {
-    showError(context, 'This list has not been sent yet, so a view of it cannot be saved.');
+    showError(context, tr('This list has not been sent yet, so a view of it cannot be saved.'));
     return;
   }
   final controller = TextEditingController();
   final name = await showDialog<String>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: const Text('Save current view'),
+      title: Text(tr('Save current view')),
       content: TextField(
         controller: controller,
         autofocus: true,
         textCapitalization: TextCapitalization.sentences,
-        decoration: const InputDecoration(labelText: 'Name', hintText: 'e.g. This month, high priority'),
+        decoration: InputDecoration(
+            labelText: tr('Name'), hintText: tr('e.g. This month, high priority')),
         onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Cancel'))),
         FilledButton(
           onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-          child: const Text('Save'),
+          child: Text(tr('Save')),
         ),
       ],
     ),
@@ -341,7 +346,7 @@ Future<void> _saveCurrentView(BuildContext context, WidgetRef ref, TaskFilter fi
           name: name,
           query: encodeFilter(filter),
         );
-    if (context.mounted) showInfo(context, 'Saved "$name"');
+    if (context.mounted) showInfo(context, tr('Saved "{name}"', {'name': name}));
   } catch (e) {
     if (context.mounted) showError(context, e);
   }

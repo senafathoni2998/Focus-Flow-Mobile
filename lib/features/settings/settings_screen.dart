@@ -12,6 +12,8 @@ import '../archived/archived_screen.dart';
 import 'account_section.dart';
 import 'day_hours_section.dart';
 import 'focus_settings_section.dart';
+import 'language_section.dart';
+import '../../core/l10n.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key, this.toHours = false});
@@ -42,39 +44,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final baseUrl = ref.watch(apiBaseProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(title: Text(tr('Settings'))),
       body: ListView(
         // All of it is built, or there would be nothing yet to scroll to.
         scrollCacheExtent: widget.toHours ? const ScrollCacheExtent.pixels(5000) : null,
         children: [
           const SizedBox(height: 8),
-          _SectionHeader('Account'),
+          _SectionHeader(tr('Account')),
           ListTile(
             leading: const Icon(Icons.person_outline),
-            title: Text(user?.name?.isNotEmpty == true ? user!.name! : 'FocusFlow user'),
+            title: Text(user?.name?.isNotEmpty == true ? user!.name! : tr('FocusFlow user')),
             subtitle: Text(user?.email ?? ''),
           ),
           AccountSection(key: ValueKey<String>('account ${user?.id}')),
           const Divider(),
-          _SectionHeader('Focus timer'),
+          _SectionHeader(tr('Focus timer')),
           // What was typed belongs to the account it was typed in.
           FocusSettingsSection(key: ValueKey<String?>(user?.id)),
           const Divider(),
-          _SectionHeader('Hours a day', key: _hours),
+          _SectionHeader(tr('Hours a day'), key: _hours),
           DayHoursSection(key: ValueKey<String>('hours ${user?.id}')),
           const Divider(),
-          _SectionHeader('Data'),
+          _SectionHeader(tr('Data')),
           ListTile(
             leading: const Icon(Icons.archive_outlined),
-            title: const Text('Archived'),
-            subtitle: const Text('Restore goals and habits you put away'),
+            title: Text(tr('Archived')),
+            subtitle: Text(tr('Restore goals and habits you put away')),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const ArchivedScreen()),
             ),
           ),
           const Divider(),
-          _SectionHeader('Server'),
+          _SectionHeader(tr('Language')),
+          const LanguageSection(),
+          const Divider(),
+          _SectionHeader(tr('Server')),
           Consumer(builder: (context, ref, _) {
             final unsent = ref.watch(unsentCountProvider);
             if (unsent == 0) return const SizedBox.shrink();
@@ -85,10 +90,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 failed > 0 ? Icons.error_outline : Icons.cloud_upload_outlined,
                 color: failed > 0 ? scheme.error : null,
               ),
-              title: Text('Unsent changes ($unsent)'),
+              title: Text(tr('Unsent changes ({n})', {'n': unsent})),
               subtitle: Text(failed > 0
-                  ? "$failed couldn't be saved — nothing was discarded"
-                  : 'Waiting for a connection'),
+                  ? tr("{n} couldn't be saved — nothing was discarded", {'n': failed})
+                  : tr('Waiting for a connection')),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const UnsentChangesScreen()),
@@ -106,12 +111,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             return ListTile(
               leading: Icon(cleartext ? Icons.lock_open : Icons.dns_outlined,
                   color: cleartext ? scheme.error : null),
-              title: const Text('Server URL'),
+              title: Text(tr('Server URL')),
               subtitle: Text(
                 cleartext
-                    ? '$baseUrl\nNot encrypted — anyone on this network can read '
+                    ? '$baseUrl\n${tr('Not encrypted — anyone on this network can read '
                         'your sign-in token. Put TLS in front of the backend and '
-                        'use https.'
+                        'use https.')}'
                     : baseUrl,
                 style: cleartext ? TextStyle(color: scheme.error) : null,
               ),
@@ -121,11 +126,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             );
           }),
           const Divider(),
-          _SectionHeader('About'),
-          const ListTile(
-            leading: Icon(Icons.info_outline),
-            title: Text('FocusFlow Mobile'),
-            subtitle: Text('Android client for the self-hosted FocusFlow app · v1.0.0'),
+          _SectionHeader(tr('About')),
+          ListTile(
+            leading: const Icon(Icons.info_outline),
+            title: const Text('FocusFlow Mobile'),
+            subtitle: Text(tr('Android client for the self-hosted FocusFlow app · v1.0.0')),
           ),
           const Divider(),
           const SizedBox(height: 8),
@@ -145,15 +150,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 }
                 final ok = await confirmDialog(
                   context,
-                  title: 'Sign out?',
-                  message: 'You will need to sign in again.',
-                  confirmLabel: 'Sign out',
+                  title: tr('Sign out?'),
+                  message: tr('You will need to sign in again.'),
+                  confirmLabel: tr('Sign out'),
                   destructive: false,
                 );
                 if (ok) await ref.read(authControllerProvider.notifier).logout();
               },
               icon: const Icon(Icons.logout),
-              label: const Text('Sign out'),
+              label: Text(tr('Sign out')),
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size.fromHeight(48),
                 foregroundColor: Theme.of(context).colorScheme.error,
@@ -169,7 +174,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: TextButton.icon(
               onPressed: () => _deleteAccount(context, ref),
               icon: const Icon(Icons.delete_forever_outlined),
-              label: const Text('Delete account'),
+              label: Text(tr('Delete account')),
               style: TextButton.styleFrom(
                 minimumSize: const Size.fromHeight(44),
                 foregroundColor: Theme.of(context).colorScheme.error,
@@ -222,39 +227,41 @@ Future<bool?> _confirmSignOutWithUnsent(
   final int waiting = unsent - failed;
   final String body;
   if (failed == 0) {
-    body = waiting == 1
+    body = tr(waiting == 1
         ? 'It will be sent the next time you sign in to this account.'
-        : 'They will be sent the next time you sign in to this account.';
+        : 'They will be sent the next time you sign in to this account.');
   } else if (waiting == 0) {
-    body = failed == 1
+    body = tr(failed == 1
         ? 'It could not be saved and will not be retried on its own. It will '
             'still be here, in Unsent changes, when you sign back in.'
         : 'They could not be saved and will not be retried on their own. They '
-            'will still be here, in Unsent changes, when you sign back in.';
+            'will still be here, in Unsent changes, when you sign back in.');
   } else {
-    body = '$waiting will be sent the next time you sign in. $failed could not '
-        'be saved and will be waiting in Unsent changes.';
+    body = tr(
+        '{waiting} will be sent the next time you sign in. {failed} could not '
+        'be saved and will be waiting in Unsent changes.',
+        {'waiting': waiting, 'failed': failed});
   }
-  final String plural = unsent == 1 ? '' : 's';
   return showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: Text('You have $unsent unsent change$plural'),
+      title: Text(
+          tr.count(unsent, 'You have 1 unsent change', 'You have {n} unsent changes')),
       content: Text(body),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(ctx),
-          child: const Text('Cancel'),
+          child: Text(tr('Cancel')),
         ),
         TextButton(
           onPressed: () => Navigator.pop(ctx, true),
           style: TextButton.styleFrom(
               foregroundColor: Theme.of(ctx).colorScheme.error),
-          child: const Text('Discard and sign out'),
+          child: Text(tr('Discard and sign out')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(ctx, false),
-          child: const Text('Sign out'),
+          child: Text(tr('Sign out')),
         ),
       ],
     ),
@@ -267,7 +274,7 @@ Future<bool?> _confirmSignOutWithUnsent(
 /// writes are the one thing deletion destroys that the server never had.
 Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
   final unsent = ref.read(unsentCountProvider);
-  final email = ref.read(authControllerProvider).user?.email ?? 'this account';
+  final email = ref.read(authControllerProvider).user?.email ?? tr('this account');
   final controller = TextEditingController();
   // Captured before any await: once the account is gone the auth state flips
   // and this screen is replaced, so its own context can no longer show anything.
@@ -278,20 +285,22 @@ Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
     builder: (ctx) {
       final scheme = Theme.of(ctx).colorScheme;
       return AlertDialog(
-        title: const Text('Delete account?'),
+        title: Text(tr('Delete account?')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Permanently deletes $email and everything in it — tasks, habits and '
-              'check-ins, goals, focus sessions, reminders. This cannot be undone.',
+              tr(
+                  'Permanently deletes {email} and everything in it — tasks, habits and '
+                  'check-ins, goals, focus sessions, reminders. This cannot be undone.',
+                  {'email': email}),
             ),
             if (unsent > 0) ...[
               const SizedBox(height: 8),
               Text(
-                '$unsent unsent change${unsent == 1 ? '' : 's'} on this phone will be '
-                'discarded too.',
+                tr.count(unsent, '1 unsent change on this phone will be discarded too.',
+                    '{n} unsent changes on this phone will be discarded too.'),
                 style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
               ),
             ],
@@ -301,13 +310,13 @@ Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
               obscureText: true,
               autofocus: true,
               autocorrect: false,
-              decoration: const InputDecoration(labelText: 'Your password'),
+              decoration: InputDecoration(labelText: tr('Your password')),
               onSubmitted: (v) => Navigator.of(ctx).pop(v.trim().isEmpty ? null : v),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(null), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(null), child: Text(tr('Cancel'))),
           FilledButton(
             style: FilledButton.styleFrom(
                 backgroundColor: scheme.error, foregroundColor: scheme.onError),
@@ -315,7 +324,7 @@ Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
               final v = controller.text;
               Navigator.of(ctx).pop(v.trim().isEmpty ? null : v);
             },
-            child: const Text('Delete permanently'),
+            child: Text(tr('Delete permanently')),
           ),
         ],
       );
@@ -325,7 +334,7 @@ Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
 
   try {
     await ref.read(authControllerProvider.notifier).deleteAccount(password);
-    messenger?.showSnackBar(const SnackBar(content: Text('Account deleted')));
+    messenger?.showSnackBar(SnackBar(content: Text(tr('Account deleted'))));
   } catch (e) {
     if (context.mounted) showError(context, e);
   }

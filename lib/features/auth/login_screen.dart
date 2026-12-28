@@ -5,6 +5,7 @@ import '../../providers/auth_provider.dart';
 import '../../widgets/common.dart';
 import '../../widgets/server_url_dialog.dart';
 import 'register_screen.dart';
+import '../../core/l10n.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -48,7 +49,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       appBar: AppBar(
         actions: [
           IconButton(
-            tooltip: 'Server URL',
+            tooltip: tr('Server URL'),
             icon: const Icon(Icons.dns_outlined),
             onPressed: () => showServerUrlDialog(context, ref),
           ),
@@ -70,7 +71,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       style: Theme.of(context).textTheme.headlineMedium,
                       textAlign: TextAlign.center),
                   const SizedBox(height: 4),
-                  Text('Welcome back',
+                  Text(tr('Welcome back'),
                       style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                       textAlign: TextAlign.center),
                   const SizedBox(height: 32),
@@ -78,26 +79,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     controller: _email,
                     keyboardType: TextInputType.emailAddress,
                     autofillHints: const [AutofillHints.email],
-                    decoration: const InputDecoration(
-                      labelText: 'Email',
-                      prefixIcon: Icon(Icons.mail_outline),
+                    decoration: InputDecoration(
+                      labelText: tr('Email'),
+                      prefixIcon: const Icon(Icons.mail_outline),
                     ),
                     validator: (v) =>
-                        (v == null || !v.contains('@')) ? 'Enter a valid email' : null,
+                        (v == null || !v.contains('@')) ? tr('Enter a valid email') : null,
                   ),
                   const SizedBox(height: 14),
                   TextFormField(
                     controller: _password,
                     obscureText: _obscure,
                     decoration: InputDecoration(
-                      labelText: 'Password',
+                      labelText: tr('Password'),
                       prefixIcon: const Icon(Icons.lock_outline),
                       suffixIcon: IconButton(
                         icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility),
                         onPressed: () => setState(() => _obscure = !_obscure),
                       ),
                     ),
-                    validator: (v) => (v == null || v.isEmpty) ? 'Enter your password' : null,
+                    validator: (v) => (v == null || v.isEmpty) ? tr('Enter your password') : null,
                     onFieldSubmitted: (_) => _submit(),
                   ),
                   const SizedBox(height: 24),
@@ -106,7 +107,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     child: _loading
                         ? const SizedBox(
                             height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Text('Sign in'),
+                        : Text(tr('Sign in')),
                   ),
                   const SizedBox(height: 8),
                   TextButton(
@@ -115,7 +116,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         : () => Navigator.of(context).push(
                               MaterialPageRoute(builder: (_) => const RegisterScreen()),
                             ),
-                    child: const Text("Don't have an account? Create one"),
+                    child: Text(tr("Don't have an account? Create one")),
                   ),
                 ],
               ),

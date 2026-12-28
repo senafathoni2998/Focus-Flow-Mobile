@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n.dart';
 import '../../models/task.dart';
 import '../../providers/tasks_provider.dart';
 import '../../widgets/common.dart';
@@ -21,11 +22,11 @@ class UpcomingScreen extends ConsumerWidget {
     final tasks = ref.watch(tasksControllerProvider);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Upcoming'),
+        title: Text(tr('Upcoming')),
         actions: [
           SearchScreen.button(context),
           IconButton(
-            tooltip: 'Hours a day',
+            tooltip: tr('Hours a day'),
             icon: const Icon(Icons.more_time),
             onPressed: () => ShellPage.open(context, MorePage.settings,
                 child: const SettingsScreen(toHours: true)),
@@ -35,7 +36,7 @@ class UpcomingScreen extends ConsumerWidget {
       floatingActionButton: FloatingActionButton(
         heroTag: 'add on upcoming',
         onPressed: () => QuickAddSheet.show(context, from: QuickAddFrom.elsewhere),
-        tooltip: 'New task',
+        tooltip: tr('New task'),
         child: const Icon(Icons.add),
       ),
       body: tasks.when(

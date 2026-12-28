@@ -6,6 +6,7 @@ import '../../core/offline/queue_flusher.dart';
 import '../../core/offline/queue_op.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
+import '../../core/l10n.dart';
 
 /// Where writes go when they could not be sent.
 ///
@@ -26,10 +27,10 @@ class UnsentChangesScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Unsent changes'),
+        title: Text(tr('Unsent changes')),
         actions: <Widget>[
           IconButton(
-            tooltip: 'Try now',
+            tooltip: tr('Try now'),
             icon: const Icon(Icons.refresh),
             onPressed: () => ref.read(queueFlusherProvider).flush(force: true),
           ),
@@ -43,15 +44,15 @@ class UnsentChangesScreen extends ConsumerWidget {
               // longer act on it.
               ? EmptyState(
                   icon: Icons.report_outlined,
-                  title: 'Some unsent changes could not be recovered',
-                  subtitle:
+                  title: tr('Some unsent changes could not be recovered'),
+                  subtitle: tr(
                       'A saved queue file could not be read, so it was set aside '
-                      'rather than deleted. Anything it held was not sent.',
+                      'rather than deleted. Anything it held was not sent.'),
                 )
-              : const EmptyState(
+              : EmptyState(
                   icon: Icons.cloud_done_outlined,
-                  title: 'Everything is saved',
-                  subtitle: 'Changes you make without a connection will wait here.',
+                  title: tr('Everything is saved'),
+                  subtitle: tr('Changes you make without a connection will wait here.'),
                 ))
           : ListView(
               padding: const EdgeInsets.only(bottom: 32),
@@ -62,28 +63,29 @@ class UnsentChangesScreen extends ConsumerWidget {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                     child: Text(
-                      '$dropped older failure${dropped == 1 ? ' was' : 's were'} '
-                      'dropped to make room.',
+                      tr.count(dropped, '1 older failure was dropped to make room.',
+                          '{n} older failures were dropped to make room.'),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: Theme.of(context).colorScheme.error),
                     ),
                   ),
                 if (dead.isNotEmpty) ...<Widget>[
                   _SectionHeader(
-                    title: 'Not saved',
-                    subtitle: dead.length == 1
-                        ? '1 change the server refused. Nothing was discarded.'
-                        : '${dead.length} changes the server refused. Nothing was discarded.',
+                    title: tr('Not saved'),
+                    subtitle: tr.count(
+                        dead.length,
+                        '1 change the server refused. Nothing was discarded.',
+                        '{n} changes the server refused. Nothing was discarded.'),
                   ),
                   for (final QueuedOp op in dead)
                     _DeadRow(op: op),
                 ],
                 if (pending.isNotEmpty) ...<Widget>[
                   _SectionHeader(
-                    title: 'Waiting to send',
-                    subtitle: state == FlushState.pausedAuth
+                    title: tr('Waiting to send'),
+                    subtitle: tr(state == FlushState.pausedAuth
                         ? 'Sign in again to send these.'
-                        : 'These go out as soon as there is a connection.',
+                        : 'These go out as soon as there is a connection.'),
                   ),
                   for (final QueuedOp op in pending)
                     ListTile(
@@ -93,7 +95,7 @@ class UnsentChangesScreen extends ConsumerWidget {
                             : Icons.schedule,
                         size: 20,
                       ),
-                      title: Text(op.summary),
+                      title: Text(tr.summary(op.summary)),
                       subtitle: Text(_age(op.createdAtMs)),
                     ),
                 ],
@@ -104,12 +106,12 @@ class UnsentChangesScreen extends ConsumerWidget {
 }
 
 String _age(int ms) {
-  if (ms <= 0) return 'just now';
+  if (ms <= 0) return tr('just now');
   final Duration d = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ms));
-  if (d.inMinutes < 1) return 'just now';
-  if (d.inHours < 1) return '${d.inMinutes} min ago';
-  if (d.inDays < 1) return '${d.inHours} h ago';
-  return '${d.inDays} d ago';
+  if (d.inMinutes < 1) return tr('just now');
+  if (d.inHours < 1) return tr('{n} min ago', {'n': d.inMinutes});
+  if (d.inDays < 1) return tr('{n} h ago', {'n': d.inHours});
+  return tr('{n} d ago', {'n': d.inDays});
 }
 
 class _SectionHeader extends StatelessWidget {
@@ -143,20 +145,20 @@ class _DeadRow extends ConsumerWidget {
   String get _why {
     switch (op.reason) {
       case DeadReason.orphaned:
-        return 'What it belongs to was not saved.';
+        return tr('What it belongs to was not saved.');
       case DeadReason.unconfirmed:
-        return op.errorMessage ?? "We couldn't confirm this was saved.";
+        return tr.said(op.errorMessage ?? "We couldn't confirm this was saved.");
       case DeadReason.expired:
-        return 'This waited too long without a connection.';
+        return tr('This waited too long without a connection.');
       case DeadReason.rejected:
       case null:
         if (op.errorStatus == 409) {
           // Different from every other rejection: nothing is wrong with the
           // change, it was simply based on a version that no longer exists.
-          return '${op.errorMessage ?? 'This changed somewhere else.'} '
-              'Trying again will send it anyway, over the newer version.';
+          return '${tr.said(op.errorMessage ?? 'This changed somewhere else.')} '
+              '${tr('Trying again will send it anyway, over the newer version.')}';
         }
-        return op.errorMessage ?? 'The server refused this change.';
+        return tr.said(op.errorMessage ?? 'The server refused this change.');
     }
   }
 
@@ -169,7 +171,7 @@ class _DeadRow extends ConsumerWidget {
     return ListTile(
       isThreeLine: true,
       leading: Icon(Icons.error_outline, color: scheme.error, size: 20),
-      title: Text(op.summary),
+      title: Text(tr.summary(op.summary)),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -189,23 +191,22 @@ class _DeadRow extends ConsumerWidget {
               await queue.retryDead(op.id);
             case 'copy':
               await Clipboard.setData(ClipboardData(text: _plainText(op)));
-              if (context.mounted) showInfo(context, 'Copied');
+              if (context.mounted) showInfo(context, tr('Copied'));
             case 'discard':
               final bool ok = await confirmDialog(
                 context,
-                title: 'Discard this change?',
-                message:
-                    'It will not be sent, and there is no way to get it back.',
-                confirmLabel: 'Discard',
+                title: tr('Discard this change?'),
+                message: tr('It will not be sent, and there is no way to get it back.'),
+                confirmLabel: tr('Discard'),
                 destructive: true,
               );
               if (ok) await queue.discardDead(op.id);
           }
         },
         itemBuilder: (BuildContext _) => <PopupMenuEntry<String>>[
-          if (again) const PopupMenuItem<String>(value: 'retry', child: Text('Try again')),
-          const PopupMenuItem<String>(value: 'copy', child: Text('Copy text')),
-          const PopupMenuItem<String>(value: 'discard', child: Text('Discard')),
+          if (again) PopupMenuItem<String>(value: 'retry', child: Text(tr('Try again'))),
+          PopupMenuItem<String>(value: 'copy', child: Text(tr('Copy text'))),
+          PopupMenuItem<String>(value: 'discard', child: Text(tr('Discard'))),
         ],
       ),
     );
@@ -217,7 +218,7 @@ class _DeadRow extends ConsumerWidget {
 /// paste it wherever you like".
 String _plainText(QueuedOp op) {
   final Map<String, dynamic>? body = op.body;
-  if (body == null) return op.summary;
+  if (body == null) return tr.summary(op.summary);
   final StringBuffer sb = StringBuffer();
   for (final String key in const <String>['title', 'description']) {
     final Object? v = body[key];
@@ -228,5 +229,5 @@ String _plainText(QueuedOp op) {
     sb.writeln(tags.whereType<String>().map((String t) => '#$t').join(' '));
   }
   final String out = sb.toString().trim();
-  return out.isEmpty ? op.summary : out;
+  return out.isEmpty ? tr.summary(op.summary) : out;
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
 import '../../core/offline/task_overlay.dart' show PendingState;
 import '../../core/theme.dart';
 import '../../models/habit.dart';
@@ -31,8 +32,8 @@ class TodayHabits extends ConsumerWidget {
           padding: const EdgeInsets.only(top: 16, bottom: 8),
           child: Semantics(
             header: true,
-            child: const Text('Habits',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            child: Text(tr('Habits'),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
           ),
         ),
         Material(
@@ -72,7 +73,8 @@ class _HabitRow extends ConsumerWidget {
       if (habit.isAmount)
         '${formatAmount(s.todayAmount)}/${formatAmount(habit.targetAmount ?? 1)} ${habit.unit ?? ''}'
             .trim(),
-      if (habit.frequencyType == 'weekly') '${s.weeklyProgress}/${habit.weeklyTarget} this week',
+      if (habit.frequencyType == 'weekly')
+        tr('{done}/{target} this week', {'done': s.weeklyProgress, 'target': habit.weeklyTarget}),
     ];
 
     return InkWell(
@@ -100,7 +102,7 @@ class _HabitRow extends ConsumerWidget {
                 pending == PendingState.failed ? Icons.error_outline : Icons.cloud_queue,
                 size: 14,
                 color: pending == PendingState.failed ? scheme.error : scheme.outline,
-                semanticLabel: pending == PendingState.failed ? 'Not saved' : 'Not sent yet',
+                semanticLabel: tr(pending == PendingState.failed ? 'Not saved' : 'Not sent yet'),
               ),
             if (habit.isAmount) ...[
               // A button that is off lets the tap through to the row, which
@@ -109,21 +111,20 @@ class _HabitRow extends ConsumerWidget {
                 onTap: () {},
                 excludeFromSemantics: true,
                 child: IconButton(
-                  tooltip: 'Decrease ${habit.name}',
+                  tooltip: tr('Decrease {name}', {'name': habit.name}),
                   onPressed: s.todayAmount <= 0 ? null : () => checkIn(-1),
                   icon: const Icon(Icons.remove_circle_outline),
                 ),
               ),
               IconButton(
-                tooltip: 'Increase ${habit.name}',
+                tooltip: tr('Increase {name}', {'name': habit.name}),
                 onPressed: () => checkIn(1),
                 icon: Icon(Icons.add_circle, color: color),
               ),
             ] else
               IconButton(
-                tooltip: s.todayDone
-                    ? 'Undo today: ${habit.name}'
-                    : 'Mark done today: ${habit.name}',
+                tooltip: tr(s.todayDone ? 'Undo today: {name}' : 'Mark done today: {name}',
+                    {'name': habit.name}),
                 iconSize: 32,
                 isSelected: s.todayDone,
                 // All of it, or a day with two check-ins would stay ticked.

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/date_format.dart';
+import '../core/l10n.dart';
 import '../core/theme.dart';
 import '../providers/dashboard_provider.dart';
 import '../providers/session_provider.dart';
@@ -29,10 +30,14 @@ class FocusToday extends ConsumerWidget {
         children: [
           Text(
             goal == null
-                ? '${Dates.minutes(done)} of focus today'
+                ? tr('{time} of focus today', {'time': Dates.minutes(done)})
                 : left > 0
-                    ? '${Dates.minutes(done)} of ${Dates.minutes(goal)} focus today, ${Dates.minutes(left)} to go'
-                    : '${Dates.minutes(done)} of focus today. That is your goal.',
+                    ? tr('{done} of {goal} focus today, {left} to go', {
+                        'done': Dates.minutes(done),
+                        'goal': Dates.minutes(goal),
+                        'left': Dates.minutes(left),
+                      })
+                    : tr('{time} of focus today. That is your goal.', {'time': Dates.minutes(done)}),
           ),
           if (goal != null) ...[
             const SizedBox(height: 6),

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
 import '../../core/review.dart';
 import '../../models/task.dart';
@@ -12,6 +11,7 @@ import '../../providers/today_provider.dart';
 import '../../widgets/common.dart';
 import '../tasks/task_actions.dart';
 import '../tasks/task_editor_screen.dart';
+import '../../core/l10n.dart';
 
 /// So many at a time. A long list of what was not done is no help with any of it.
 const int _atOnce = 5;
@@ -48,8 +48,10 @@ class _DecideCardState extends ConsumerState<DecideCard> {
       task,
       ref.read(tasksControllerProvider.notifier).move(task.id, to),
       to == null
-          ? '"${task.title}" has no date now'
-          : '"${task.title}" is for ${to == today ? 'today' : DateFormat('EEE, MMM d').format(to)}',
+          ? tr('"{title}" has no date now', {'title': task.title})
+          : to == today
+              ? tr('"{title}" is for today', {'title': task.title})
+              : tr('"{title}" is for {day}', {'title': task.title, 'day': tr.day(to)}),
     );
   }
 
@@ -81,21 +83,23 @@ class _DecideCardState extends ConsumerState<DecideCard> {
         Text(u.why, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
         Wrap(
           children: [
-            button('Do it today', 'Do ${task.title} today',
+            button(tr('Do it today'), tr('Do {title} today', {'title': task.title}),
                 () => _move(task, ref.read(todayProvider))),
-            button('Another day', 'Another day for ${task.title}', () async {
+            button(tr('Another day'), tr('Another day for {title}', {'title': task.title}),
+                () async {
               final ({DateTime? to})? day =
                   await pickOtherDay(context, task, ref.read(todayProvider));
               if (day != null && mounted) _move(task, day.to);
             }),
-            button('Break it up', 'Break up ${task.title}', () => _open(task)),
+            button(tr('Break it up'), tr('Break up {title}', {'title': task.title}),
+                () => _open(task)),
             button(
-              'Let it go',
-              'Let go of ${task.title}',
+              tr('Let it go'),
+              tr('Let go of {title}', {'title': task.title}),
               () => _decide(
                   task,
                   ref.read(tasksControllerProvider.notifier).letGo(task.id),
-                  'Let go of "${task.title}"'),
+                  tr('Let go of "{title}"', {'title': task.title})),
             ),
           ],
         ),
@@ -117,14 +121,15 @@ class _DecideCardState extends ConsumerState<DecideCard> {
           children: [
             Semantics(
               header: true,
-              child: Text('Needs a decision ${all.length}',
+              child: Text('${tr('Needs a decision')} ${all.length}',
                   style: const TextStyle(fontWeight: FontWeight.w600)),
             ),
             const SizedBox(height: 4),
-            const Text('Another day has not helped these. Give each a day that you mean, '
-                'make it smaller, or let it go.'),
+            Text(tr('Another day has not helped these. Give each a day that you mean, '
+                'make it smaller, or let it go.')),
             for (final Undecided u in all.take(_atOnce)) _row(u),
-            if (all.length > _atOnce) Text('${all.length - _atOnce} more after these.'),
+            if (all.length > _atOnce)
+              Text(tr('{n} more after these.', {'n': all.length - _atOnce})),
           ],
         ),
       ),

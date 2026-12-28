@@ -9,6 +9,7 @@ import '../../widgets/common.dart';
 import '../goals/goals_screen.dart';
 import '../habits/habit_detail_screen.dart';
 import '../tasks/task_editor_screen.dart';
+import '../../core/l10n.dart';
 
 /// Search everything on the phone, so that nobody has to know first where a thing is.
 class SearchScreen extends ConsumerStatefulWidget {
@@ -16,7 +17,7 @@ class SearchScreen extends ConsumerStatefulWidget {
 
   /// The button that leads here.
   static Widget button(BuildContext context) => IconButton(
-        tooltip: 'Search',
+        tooltip: tr('Search'),
         icon: const Icon(Icons.search),
         onPressed: () => Navigator.of(context)
             .push(MaterialPageRoute<void>(builder: (_) => const SearchScreen())),
@@ -68,8 +69,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         title: TextField(
           autofocus: true,
           textInputAction: TextInputAction.search,
-          decoration: const InputDecoration(
-              hintText: 'Tasks, goals, habits, lists', border: InputBorder.none),
+          decoration: InputDecoration(
+              hintText: tr('Tasks, goals, habits, lists'), border: InputBorder.none),
           onChanged: (String v) => setState(() => _query = v),
         ),
       ),
@@ -77,8 +78,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ? EmptyState(
               icon: Icons.search,
               title: _query.trim().length < kMinSearch
-                  ? 'Type at least $kMinSearch characters.'
-                  : 'No matches.',
+                  ? tr('Type at least {n} characters.', {'n': kMinSearch})
+                  : tr('No matches.'),
             )
           : ListView.builder(
               padding: const EdgeInsets.only(bottom: 24),
@@ -86,10 +87,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               itemBuilder: (_, int i) {
                 final SearchHit hit = hits[i];
                 final (IconData icon, String kind) = switch (hit.kind) {
-                  SearchKind.task => (Icons.check_circle_outline, 'Task'),
-                  SearchKind.goal => (Icons.flag_outlined, 'Goal'),
-                  SearchKind.habit => (Icons.local_fire_department_outlined, 'Habit'),
-                  SearchKind.list => (Icons.list_alt, 'List'),
+                  SearchKind.task => (Icons.check_circle_outline, tr('Task')),
+                  SearchKind.goal => (Icons.flag_outlined, tr('Goal')),
+                  SearchKind.habit => (Icons.local_fire_department_outlined, tr('Habit')),
+                  SearchKind.list => (Icons.list_alt, tr('List')),
                 };
                 return ListTile(
                   leading: hit.icon == null

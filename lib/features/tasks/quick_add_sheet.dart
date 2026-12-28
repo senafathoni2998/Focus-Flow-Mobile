@@ -11,6 +11,7 @@ import '../../providers/tasks_provider.dart';
 import '../../providers/today_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import 'task_editor_screen.dart';
+import '../../core/l10n.dart';
 
 /// Where a task is being added from, which says what goes without saying: the
 /// list being looked at among the tasks, the day on the Today page.
@@ -39,7 +40,8 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
   /// What became of the last one. A snack bar would be hidden behind this sheet.
   String _said = '';
 
-  static String _notAdded(String line, String why) => '"$line" was not added. $why';
+  static String _notAdded(String line, String why) =>
+      tr('"{line}" was not added. {why}', {'line': line, 'why': tr.said(why)});
 
   @override
   void initState() {
@@ -129,8 +131,8 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
           await ref.read(tasksControllerProvider.notifier).create(body);
       if (!mounted) return;
       setState(() => _said = outcome == SubmitOutcome.deferred
-          ? 'Saved "$title" offline — will sync later'
-          : 'Added "$title"');
+          ? tr('Saved "{title}" offline — will sync later', {'title': title})
+          : tr('Added "{title}"', {'title': title}));
       _putBack();
     } catch (e) {
       // Signed out meanwhile, and what was typed is not for who is here now.
@@ -160,14 +162,13 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
     return <Widget>[
       if (day != null) chip(Icons.event, Dates.relativeDay(day, ref.read(clockProvider)())),
       if (remind != null)
-        chip(Icons.notifications_none,
-            '${remind.hour.toString().padLeft(2, '0')}:${remind.minute.toString().padLeft(2, '0')}'),
+        chip(Icons.notifications_none, tr.clock(remind.hour, remind.minute)),
       if (body['timeEstimateMin'] != null)
-        chip(Icons.timer_outlined, '${body['timeEstimateMin']} min'),
+        chip(Icons.timer_outlined, tr('{n} min', {'n': body['timeEstimateMin']})),
       if (Repeat.of(body['recurrence']) case final Repeat r)
         chip(Icons.repeat, repeatLabel(r.freq, r.interval, r.byWeekday)),
       if (list != null) chip(Icons.folder_outlined, list),
-      if (body['priority'] != null) chip(Icons.flag, kPriorityLabels[body['priority']]!),
+      if (body['priority'] != null) chip(Icons.flag, tr(kPriorityLabels[body['priority']]!)),
       for (final String tag in (body['tags'] as List<String>?) ?? const <String>[])
         chip(Icons.label_outline, '#$tag'),
     ];
@@ -192,7 +193,7 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
             autofocus: true,
             textCapitalization: TextCapitalization.sentences,
             textInputAction: TextInputAction.done,
-            decoration: const InputDecoration(hintText: 'e.g. Pay rent tomorrow 9am #home'),
+            decoration: InputDecoration(hintText: tr('e.g. Pay rent tomorrow 9am #home')),
             onChanged: (_) {
               setState(() => _said = '');
               _putBack();
@@ -210,11 +211,11 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
             alignment: MainAxisAlignment.spaceBetween,
             overflowAlignment: OverflowBarAlignment.end,
             children: [
-              TextButton(onPressed: _allDetails, child: const Text('All details')),
+              TextButton(onPressed: _allDetails, child: Text(tr('All details'))),
               FilledButton(
                 style: FilledButton.styleFrom(minimumSize: const Size(96, 48)),
                 onPressed: _add,
-                child: const Text('Add'),
+                child: Text(tr('Add')),
               ),
             ],
           ),

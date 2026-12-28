@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/constants.dart';
 import '../../core/date_format.dart';
 import '../../core/recurrence.dart';
+import '../../core/l10n.dart';
 
 /// How a task repeats: every so often, on which days, and until when. The choices
 /// are those of the web's `RepeatFields.tsx`.
@@ -114,11 +115,11 @@ class _RepeatFieldsState extends State<RepeatFields> with AutomaticKeepAliveClie
   Widget build(BuildContext context) {
     super.build(context);
     final Repeat? v = widget.value;
-    final String unit = switch (v?.freq) {
-      'daily' => 'days',
-      'weekly' => 'weeks',
-      'monthly' => 'months',
-      _ => 'years',
+    final String every = switch (v?.freq) {
+      'daily' => tr('Every how many days'),
+      'weekly' => tr('Every how many weeks'),
+      'monthly' => tr('Every how many months'),
+      _ => tr('Every how many years'),
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -128,9 +129,9 @@ class _RepeatFieldsState extends State<RepeatFields> with AutomaticKeepAliveClie
           isExpanded: true,
           decoration: const InputDecoration(),
           items: [
-            const DropdownMenuItem(value: null, child: Text('Does not repeat')),
+            DropdownMenuItem(value: null, child: Text(tr('Does not repeat'))),
             for (final String f in kRecurrenceFreqs)
-              DropdownMenuItem(value: f, child: Text(kRecurrenceLabels[f]!)),
+              DropdownMenuItem(value: f, child: Text(tr(kRecurrenceLabels[f]!))),
           ],
           onChanged: _often,
         ),
@@ -138,7 +139,7 @@ class _RepeatFieldsState extends State<RepeatFields> with AutomaticKeepAliveClie
           const SizedBox(height: 12),
           _Count(
             key: ValueKey<String>('every ${v.freq}'),
-            label: 'Every how many $unit',
+            label: every,
             value: v.interval,
             most: 99,
             onChanged: (int n) => _change(interval: n),
@@ -151,9 +152,9 @@ class _RepeatFieldsState extends State<RepeatFields> with AutomaticKeepAliveClie
               children: [
                 for (int d = 0; d < 7; d++)
                   FilterChip(
-                    tooltip: kWeekdayNames[d],
+                    tooltip: tr.weekdayName(d),
                     showCheckmark: false,
-                    label: Text(kWeekdayLabels[d]),
+                    label: Text(tr.weekdayChip(d)),
                     selected: v.byWeekday.isEmpty
                         ? d == widget.day.weekday % 7
                         : v.byWeekday.contains(d),
@@ -166,7 +167,7 @@ class _RepeatFieldsState extends State<RepeatFields> with AutomaticKeepAliveClie
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('Count from the day it is finished'),
+              title: Text(tr('Count from the day it is finished')),
               value: v.anchorMode == 'completion',
               onChanged: (bool? on) => _change(anchorMode: on == true ? 'completion' : 'due'),
             ),
@@ -176,10 +177,10 @@ class _RepeatFieldsState extends State<RepeatFields> with AutomaticKeepAliveClie
             initialValue: v.until != null ? 'until' : v.times != null ? 'times' : 'never',
             isExpanded: true,
             decoration: const InputDecoration(),
-            items: const [
-              DropdownMenuItem(value: 'never', child: Text('Never ends')),
-              DropdownMenuItem(value: 'until', child: Text('Ends on')),
-              DropdownMenuItem(value: 'times', child: Text('Ends after')),
+            items: [
+              DropdownMenuItem(value: 'never', child: Text(tr('Never ends'))),
+              DropdownMenuItem(value: 'until', child: Text(tr('Ends on'))),
+              DropdownMenuItem(value: 'times', child: Text(tr('Ends after'))),
             ],
             onChanged: _ends,
           ),
@@ -195,7 +196,7 @@ class _RepeatFieldsState extends State<RepeatFields> with AutomaticKeepAliveClie
             const SizedBox(height: 12),
             _Count(
               key: const ValueKey<String>('times'),
-              label: 'More times',
+              label: tr('More times'),
               value: v.times!,
               most: 999,
               onChanged: (int n) => _change(end: (null, n)),
@@ -244,7 +245,8 @@ class _CountState extends State<_Count> {
       controller: _typed,
       keyboardType: TextInputType.number,
       decoration: InputDecoration(
-          labelText: widget.label, errorText: _wrong ? '1 to ${widget.most}' : null),
+          labelText: widget.label,
+          errorText: _wrong ? tr('1 to {max}', {'max': widget.most}) : null),
       onChanged: (String text) {
         final int? n = int.tryParse(text.trim());
         final bool fits = n != null && n >= 1 && n <= widget.most;

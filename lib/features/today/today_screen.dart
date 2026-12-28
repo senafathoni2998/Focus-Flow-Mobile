@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
 import '../../core/date_format.dart';
+import '../../core/l10n.dart';
 import '../../core/review.dart';
 import '../../core/today.dart';
 import '../../models/task.dart';
@@ -47,8 +47,8 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       context,
       asOne(<TaskChange>[for (final Task t in overdue) tasks.move(t.id, today)]),
       overdue.length == 1
-          ? 'Moved "${overdue.single.title}" to today'
-          : 'Moved ${overdue.length} tasks to today',
+          ? tr('Moved "{title}" to today', {'title': overdue.single.title})
+          : tr('Moved {n} tasks to today', {'n': overdue.length}),
     ));
   }
 
@@ -94,11 +94,11 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     final tasks = ref.watch(tasksControllerProvider);
     return Scaffold(
       appBar: AppBar(
-        title: Text(DateFormat('EEE, MMM d').format(today)),
+        title: Text(tr.day(today)),
         actions: [
           SearchScreen.button(context),
           IconButton(
-            tooltip: 'Focus timer',
+            tooltip: tr('Focus timer'),
             icon: const Icon(Icons.timer_outlined),
             onPressed: () => ShellPage.open(context, MorePage.focus),
           ),
@@ -107,7 +107,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       floatingActionButton: FloatingActionButton(
         heroTag: 'add on today',
         onPressed: () => QuickAddSheet.show(context, from: QuickAddFrom.today),
-        tooltip: 'New task',
+        tooltip: tr('New task'),
         child: const Icon(Icons.add),
       ),
       body: tasks.when(
@@ -163,10 +163,11 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
           child: Text(
             open == 0
-                ? (plan.done.isNotEmpty ? 'All done for today.' : 'Nothing is due today.')
+                ? tr(plan.done.isNotEmpty ? 'All done for today.' : 'Nothing is due today.')
                 : plan.minutes == 0
-                    ? (open == 1 ? '1 task' : '$open tasks')
-                    : (open == 1 ? '1 task, $time planned' : '$open tasks, $time planned'),
+                    ? tr.count(open, '1 task', '{n} tasks')
+                    : tr.count(open, '1 task, {time} planned', '{n} tasks, {time} planned',
+                        {'time': time}),
             style: TextStyle(color: scheme.onSurfaceVariant),
           ),
         ),
@@ -176,19 +177,19 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         ),
         if (plan.overdue.isNotEmpty) ...[
           _head(
-            'Overdue',
+            tr('Overdue'),
             plan.overdue.length,
             color: scheme.error,
             action: TextButton(
               style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
               onPressed: () => _moveToToday(plan.overdue, today),
-              child: Text(plan.overdue.length > 1 ? 'Move all to today' : 'Move to today'),
+              child: Text(tr(plan.overdue.length > 1 ? 'Move all to today' : 'Move to today')),
             ),
           ),
           for (final Task t in plan.overdue) row(t),
         ],
         if (plan.today.isNotEmpty) ...[
-          _head('Today', plan.today.length),
+          _head(tr('Today'), plan.today.length),
           for (final Task t in plan.today) row(t),
         ],
         if (open == 0)
@@ -199,7 +200,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                   minimumSize: const Size(48, 48),
                   padding: const EdgeInsets.symmetric(horizontal: 4)),
               onPressed: _nextSevenDays,
-              child: const Text('Add something with +, or look at the next 7 days.'),
+              child: Text(tr('Add something with +, or look at the next 7 days.')),
             ),
           ),
         TodayHabits(today: today),
@@ -211,9 +212,8 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                   minimumSize: const Size(48, 48),
                   padding: const EdgeInsets.symmetric(horizontal: 4)),
               onPressed: () => ShellPage.open(context, MorePage.overview),
-              child: Text(toDecide == 1
-                  ? '1 task needs a decision: put off for too long.'
-                  : '$toDecide tasks need a decision: put off for too long.'),
+              child: Text(tr.count(toDecide, '1 task needs a decision: put off for too long.',
+                  '{n} tasks need a decision: put off for too long.')),
             ),
           ),
         if (plan.done.isNotEmpty) ...[
@@ -228,7 +228,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                     foregroundColor: scheme.onSurfaceVariant),
                 onPressed: () => setState(() => _showDone = !_showDone),
                 icon: Icon(_showDone ? Icons.expand_less : Icons.expand_more),
-                label: Text('${plan.done.length} done today'),
+                label: Text(tr('{n} done today', {'n': plan.done.length})),
               ),
             ),
           ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/constants.dart';
 import '../../core/date_format.dart';
+import '../../core/l10n.dart';
 import '../../core/offline/task_overlay.dart';
 import '../../core/theme.dart';
 import '../../models/task.dart';
@@ -78,7 +79,7 @@ class TaskCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               IconButton(
-                tooltip: done ? 'Reopen ${task.title}' : 'Finish ${task.title}',
+                tooltip: tr(done ? 'Reopen {title}' : 'Finish {title}', {'title': task.title}),
                 onPressed: onToggle,
                 icon: Icon(
                   done ? Icons.check_circle : Icons.radio_button_unchecked,
@@ -100,7 +101,8 @@ class TaskCard extends StatelessWidget {
                             child: Icon(Icons.flag,
                                 size: 14,
                                 color: priorityColor(task.priority),
-                                semanticLabel: '${kPriorityLabels[task.priority]} priority'),
+                                semanticLabel:
+                                    tr(task.priority == 'low' ? 'Low priority' : 'High priority')),
                           ),
                         // Before the title, so a row that has not reached the
                         // server is never mistaken for one that has. Failed is
@@ -149,7 +151,7 @@ class TaskCard extends StatelessWidget {
                           if (begun)
                             _MetaChip(
                                 icon: Icons.play_circle_outline,
-                                label: 'In progress',
+                                label: tr('In progress'),
                                 color: scheme.primary),
                           if (estimate != null)
                             _MetaChip(

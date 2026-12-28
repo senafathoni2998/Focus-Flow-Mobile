@@ -3,6 +3,7 @@ import 'dart:math';
 
 import '../models/task.dart';
 import 'date_format.dart';
+import 'l10n.dart';
 
 /// How a task repeats, as far as somebody can set it. The rules are the web's
 /// (`recurrence.ts`): the server works out the dates.
@@ -92,6 +93,7 @@ const List<String> kWeekdayNames = <String>[
 
 /// "Weekly", "Tue, Thu", "Every 2 weeks: Mon".
 String repeatLabel(String freq, int interval, List<int> byWeekday) {
+  if (tr.isIndonesian) return tr.repeat(freq, interval, byWeekday);
   if (!_units.containsKey(freq)) return 'Repeats';
   final String every =
       interval > 1 ? 'Every $interval ${_units[freq]}s' : _plainLabels[freq]!;

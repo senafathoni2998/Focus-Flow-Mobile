@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">Tenggat hari ini</string>
+    <string name="widget_open_app">Buka aplikasi untuk sinkron</string>
+    <string name="widget_nothing_due">Tidak ada tenggat hari ini</string>
+    <string name="widget_due">%1$d tenggat hari ini</string>
+</resources>

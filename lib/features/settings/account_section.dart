@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api_exception.dart';
 import '../../providers/auth_provider.dart';
+import '../../core/l10n.dart';
 
 /// The shortest password that the server takes.
 const int _shortest = 6;
@@ -10,12 +11,12 @@ const int _shortest = 6;
 /// [unsure] is what to say when the request went out and no answer came back.
 String _why(Object e, String? unsure) => switch (e) {
       ApiException(hadResponse: false, neverConnected: false) when unsure != null => unsure,
-      ApiException(hadResponse: false) => 'No connection, so nothing was changed.',
-      ApiException(statusCode: 401) => 'Wrong password.',
-      ApiException(statusCode: 429) => 'Too many tries. Wait a while and try again.',
+      ApiException(hadResponse: false) => tr('No connection, so nothing was changed.'),
+      ApiException(statusCode: 401) => tr('Wrong password.'),
+      ApiException(statusCode: 429) => tr('Too many tries. Wait a while and try again.'),
       ApiException(statusCode: 404 || 405) =>
-        'The server has to be updated before this can be done.',
-      _ => '$e',
+        tr('The server has to be updated before this can be done.'),
+      _ => tr.said('$e'),
     };
 
 /// The name of the account, its password, and signing out the other devices.
@@ -72,15 +73,15 @@ class _AccountSectionState extends ConsumerState<AccountSection>
         () => ref
             .read(authControllerProvider.notifier)
             .saveProfile(<String, dynamic>{'name': _name.text.trim()}),
-        'Saved',
+        tr('Saved'),
         (String s) => _nameSaid = s,
       );
 
   Future<void> _password({required bool change}) async {
     final String? wrong = _current.text.isEmpty
-        ? 'Enter your current password.'
+        ? tr('Enter your current password.')
         : change && _next.text.length < _shortest
-            ? 'A new password has at least $_shortest characters.'
+            ? tr('A new password has at least {n} characters.', {'n': _shortest})
             : null;
     if (wrong != null) return setState(() => _said = wrong);
     await _run(
@@ -91,15 +92,13 @@ class _AccountSectionState extends ConsumerState<AccountSection>
         _current.clear();
         _next.clear();
       },
-      change
+      tr(change
           ? 'Password changed. Your other devices are signed out.'
-          : 'Your other devices are signed out.',
+          : 'Your other devices are signed out.'),
       (String s) => _said = s,
-      unsure: change
-          ? 'No answer from the server, so your password may or may not have been changed. '
-              'If the old one no longer works, sign in again with the new one.'
-          : 'No answer from the server, so your other devices may or may not have been '
-              'signed out. If you are signed out here too, sign in again with your password.',
+      unsure: tr(change
+          ? 'No answer from the server, so your password may or may not have been changed. If the old one no longer works, sign in again with the new one.'
+          : 'No answer from the server, so your other devices may or may not have been signed out. If you are signed out here too, sign in again with your password.'),
     );
   }
 
@@ -134,28 +133,28 @@ class _AccountSectionState extends ConsumerState<AccountSection>
             controller: _name,
             maxLength: 100,
             textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(labelText: 'Name'),
+            decoration: InputDecoration(labelText: tr('Name')),
             onChanged: (_) => setState(() => _nameSaid = ''),
           ),
           _message(_nameSaid),
-          OutlinedButton(onPressed: _busy ? null : _saveName, child: const Text('Save name')),
+          OutlinedButton(onPressed: _busy ? null : _saveName, child: Text(tr('Save name'))),
           const SizedBox(height: 16),
-          _secret(_current, 'Current password'),
-          _secret(_next, 'New password'),
+          _secret(_current, tr('Current password')),
+          _secret(_next, tr('New password')),
           _message(_said),
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
-            child: Text('Both buttons sign out your other browsers and phones, and stop the '
-                'calendar link of the web.'),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(tr(
+                'Both buttons sign out your other browsers and phones, and stop the calendar link of the web.')),
           ),
           FilledButton(
             onPressed: _busy ? null : () => _password(change: true),
-            child: const Text('Change password'),
+            child: Text(tr('Change password')),
           ),
           const SizedBox(height: 8),
           OutlinedButton(
             onPressed: _busy ? null : () => _password(change: false),
-            child: const Text('Only sign out other devices'),
+            child: Text(tr('Only sign out other devices')),
           ),
         ],
       ),

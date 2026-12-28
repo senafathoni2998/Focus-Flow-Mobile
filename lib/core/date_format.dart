@@ -1,4 +1,4 @@
-import 'package:intl/intl.dart';
+import 'l10n.dart';
 
 /// Date helpers bridging the app's storage conventions and display.
 ///
@@ -54,29 +54,24 @@ class Dates {
   /// A friendly relative label for an all-day due date.
   static String relativeDay(DateTime due, DateTime now) {
     final diff = daysBetween(now, due);
-    if (diff == 0) return 'Today';
-    if (diff == 1) return 'Tomorrow';
-    if (diff == -1) return 'Yesterday';
-    if (diff < 0) return DateFormat.MMMd().format(due); // overdue -> plain date
-    if (diff < 7) return DateFormat.EEEE().format(due); // within a week -> weekday
-    if (due.year == now.year) return DateFormat.MMMd().format(due);
-    return DateFormat.yMMMd().format(due);
+    if (diff == 0) return tr('Today');
+    if (diff == 1) return tr('Tomorrow');
+    if (diff == -1) return tr('Yesterday');
+    if (diff < 0) return tr.date(due); // overdue -> plain date
+    if (diff < 7) return tr.weekday(due); // within a week -> weekday
+    if (due.year == now.year) return tr.date(due);
+    return tr.dateWithYear(due);
   }
 
   /// "1h 30m", "2h", "45m".
-  static String minutes(int minutes) {
-    final int h = minutes ~/ 60;
-    final int m = minutes % 60;
-    if (h > 0 && m > 0) return '${h}h ${m}m';
-    return h > 0 ? '${h}h' : '${m}m';
-  }
+  static String minutes(int minutes) => tr.minutes(minutes);
 
   /// "Jul 20, 2:30 PM" — for a reminder instant.
-  static String dateTimeLabel(DateTime d) => DateFormat('MMM d, h:mm a').format(d);
+  static String dateTimeLabel(DateTime d) => tr.dateTime(d);
 
   /// "Jul 20" / "Jul 20, 2027" — a plain date.
   static String dayLabel(DateTime d, {int? contextYear}) {
     final y = contextYear ?? DateTime.now().year;
-    return d.year == y ? DateFormat.MMMd().format(d) : DateFormat.yMMMd().format(d);
+    return d.year == y ? tr.date(d) : tr.dateWithYear(d);
   }
 }

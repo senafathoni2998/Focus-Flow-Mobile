@@ -14,6 +14,7 @@ import '../../providers/tasks_provider.dart';
 import '../../providers/today_provider.dart';
 import '../../widgets/common.dart';
 import 'task_card.dart';
+import '../../core/l10n.dart';
 
 /// At the end of a list: how many are left out because they cannot start yet.
 class LaterLine extends ConsumerWidget {
@@ -25,7 +26,8 @@ class LaterLine extends ConsumerWidget {
     final bool shown = ref.watch(showLaterProvider);
     return TextButton(
       onPressed: () => ref.read(showLaterProvider.notifier).state = !shown,
-      child: Text("${shown ? 'Hide' : 'Show'} $count that can't start yet"),
+      child: Text(tr(shown ? "Hide {n} that can't start yet" : "Show {n} that can't start yet",
+          {'n': count})),
     );
   }
 }
@@ -34,7 +36,8 @@ class LaterLine extends ConsumerWidget {
 Future<void> toggleTask(BuildContext context, WidgetRef ref, Task task) async {
   final TasksController tasks = ref.read(tasksControllerProvider.notifier);
   if (!task.isTerminal) {
-    return announceChange(context, tasks.finish(task.id), 'Finished "${task.title}"');
+    return announceChange(
+        context, tasks.finish(task.id), tr('Finished "{title}"', {'title': task.title}));
   }
   try {
     final SubmitOutcome outcome = await tasks.update(task.id, {'status': 'todo'});
@@ -90,12 +93,12 @@ Future<void> announceChange(BuildContext context, TaskChange change, String said
       action: !undo
           ? null
           : SnackBarAction(
-              label: 'Undo',
+              label: tr('Undo'),
               onPressed: () async {
                 try {
                   await change.undo();
                 } catch (e) {
-                  messenger.showSnackBar(SnackBar(content: Text('$e'), backgroundColor: error));
+                  messenger.showSnackBar(SnackBar(content: Text(tr.said('$e')), backgroundColor: error));
                 }
               },
             ),
@@ -112,12 +115,12 @@ Future<void> announceChange(BuildContext context, TaskChange change, String said
     final Changed done = await change.done;
     if (mine != _announced || dismissed) return;
     if (done.recurred) {
-      show('Recurring task moved to its next date', undo: done.canUndo);
+      show(tr('Recurring task moved to its next date'), undo: done.canUndo);
     } else if (!done.canUndo) {
       show(said, undo: false);
     }
   } catch (e) {
-    show('$e', undo: false, color: error);
+    show(tr.said('$e'), undo: false, color: error);
   }
 }
 
@@ -153,10 +156,12 @@ class TaskRow extends ConsumerWidget {
   final int subtaskTotal;
 
   void _finish(BuildContext context, WidgetRef ref) => unawaited(announceChange(context,
-      ref.read(tasksControllerProvider.notifier).finish(task.id), 'Finished "${task.title}"'));
+      ref.read(tasksControllerProvider.notifier).finish(task.id),
+      tr('Finished "{title}"', {'title': task.title})));
 
   void _delete(BuildContext context, WidgetRef ref) => unawaited(announceChange(context,
-      ref.read(tasksControllerProvider.notifier).remove(task.id), 'Deleted "${task.title}"'));
+      ref.read(tasksControllerProvider.notifier).remove(task.id),
+      tr('Deleted "{title}"', {'title': task.title})));
 
   /// The days it can go to, and with [all] the rest of what can be done with it.
   Future<void> _menu(BuildContext context, WidgetRef ref, {required bool all}) async {
@@ -172,8 +177,9 @@ class TaskRow extends ConsumerWidget {
       context,
       ref.read(tasksControllerProvider.notifier).move(task.id, to),
       to == null
-          ? 'Took the date off "${task.title}"'
-          : 'Moved "${task.title}" to ${Dates.relativeDay(to, today)}',
+          ? tr('Took the date off "{title}"', {'title': task.title})
+          : tr('Moved "{title}" to {day}',
+              {'title': task.title, 'day': Dates.relativeDay(to, today)}),
     ));
   }
 
@@ -206,10 +212,10 @@ class TaskRow extends ConsumerWidget {
       child: Semantics(
         customSemanticsActions: <CustomSemanticsAction, VoidCallback>{
           if (!task.isTerminal)
-            const CustomSemanticsAction(label: 'Finish'): () => _finish(context, ref),
-          const CustomSemanticsAction(label: 'Move to another day'): () =>
+            CustomSemanticsAction(label: tr('Finish')): () => _finish(context, ref),
+          CustomSemanticsAction(label: tr('Move to another day')): () =>
               unawaited(_menu(context, ref, all: false)),
-          const CustomSemanticsAction(label: 'Delete'): () => _delete(context, ref),
+          CustomSemanticsAction(label: tr('Delete')): () => _delete(context, ref),
         },
         child: TaskCard(
           task: task,
@@ -223,7 +229,7 @@ class TaskRow extends ConsumerWidget {
           trailing: !onTodayPage || task.isTerminal
               ? null
               : IconButton(
-                  tooltip: 'Move "${task.title}"',
+                  tooltip: tr('Move "{title}"', {'title': task.title}),
                   onPressed: () => unawaited(_menu(context, ref, all: false)),
                   icon: Icon(Icons.event_outlined,
                       color: Theme.of(context).colorScheme.onSurfaceVariant),
@@ -246,7 +252,7 @@ Future<_Choice?> _ask(BuildContext context, Task task, {required bool all}) =>
       builder: (BuildContext context) {
         Widget item(_Choice value, IconData icon, String label) => ListTile(
               leading: Icon(icon),
-              title: Text(label),
+              title: Text(tr(label)),
               onTap: () => Navigator.pop(context, value),
             );
         return SafeArea(

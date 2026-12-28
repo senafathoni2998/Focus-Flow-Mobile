@@ -1,0 +1,211 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/date_format.dart';
+import '../../core/offline/task_overlay.dart' show PendingState;
+import '../../models/task.dart';
+import '../../providers/tasks_provider.dart';
+import '../../providers/today_provider.dart';
+import 'task_card.dart';
+
+/// Counts the snack bars, so that a late answer about one task does not take the
+/// place of what is said about the next.
+int _announced = 0;
+
+/// Say what was done, with a way back for eight seconds.
+///
+/// Holds on to the messenger, because the screen this was called from may be gone
+/// by the time the answer is here.
+Future<void> announceChange(BuildContext context, TaskChange change, String said) async {
+  final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+  final Color error = Theme.of(context).colorScheme.error;
+  final int mine = ++_announced;
+  bool dismissed = false;
+
+  void show(String text, {bool undo = true, Color? color}) {
+    messenger.clearSnackBars();
+    final bar = messenger.showSnackBar(SnackBar(
+      content: Text(text),
+      duration: const Duration(seconds: 8),
+      // Or one with a button stays until it is pressed.
+      persist: false,
+      behavior: SnackBarBehavior.floating,
+      // It is drawn by the Scaffold around the screen, which does not know of the
+      // button to add a task in that corner.
+      margin: const EdgeInsets.fromLTRB(12, 0, 84, 16),
+      backgroundColor: color,
+      action: !undo
+          ? null
+          : SnackBarAction(
+              label: 'Undo',
+              onPressed: () async {
+                try {
+                  await change.undo();
+                } catch (e) {
+                  messenger.showSnackBar(SnackBar(content: Text('$e'), backgroundColor: error));
+                }
+              },
+            ),
+    ));
+    unawaited(bar.closed.then((SnackBarClosedReason why) {
+      if (why == SnackBarClosedReason.action || why == SnackBarClosedReason.swipe) {
+        dismissed = true;
+      }
+    }));
+  }
+
+  show(said);
+  try {
+    final Changed done = await change.done;
+    if (mine != _announced || dismissed) return;
+    if (done.recurred) {
+      show('Recurring task moved to its next date', undo: done.canUndo);
+    } else if (!done.canUndo) {
+      show(said, undo: false);
+    }
+  } catch (e) {
+    show('$e', undo: false, color: error);
+  }
+}
+
+/// A task card that can be swiped: right to finish, left to another day. Holding it
+/// offers the same and delete, as do its actions for a screen reader.
+class TaskRow extends ConsumerWidget {
+  const TaskRow({
+    super.key,
+    required this.task,
+    required this.onTap,
+    required this.onToggle,
+    this.pending,
+    this.subtaskDone = 0,
+    this.subtaskTotal = 0,
+  });
+
+  final Task task;
+  final VoidCallback onTap;
+  final VoidCallback onToggle;
+  final PendingState? pending;
+  final int subtaskDone;
+  final int subtaskTotal;
+
+  void _finish(BuildContext context, WidgetRef ref) => unawaited(announceChange(context,
+      ref.read(tasksControllerProvider.notifier).finish(task.id), 'Finished "${task.title}"'));
+
+  void _delete(BuildContext context, WidgetRef ref) => unawaited(announceChange(context,
+      ref.read(tasksControllerProvider.notifier).remove(task.id), 'Deleted "${task.title}"'));
+
+  /// The days it can go to, and with [all] the rest of what can be done with it.
+  Future<void> _menu(BuildContext context, WidgetRef ref, {required bool all}) async {
+    final DateTime today = ref.read(todayProvider);
+    final _Choice? choice = await showModalBottomSheet<_Choice>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext context) {
+        Widget item(_Choice value, IconData icon, String label) => ListTile(
+              leading: Icon(icon),
+              title: Text(label),
+              onTap: () => Navigator.pop(context, value),
+            );
+        return SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (all && !task.isTerminal) item(_Choice.finish, Icons.check, 'Finish'),
+                item(_Choice.tomorrow, Icons.wb_sunny_outlined, 'Tomorrow'),
+                item(_Choice.nextWeek, Icons.date_range_outlined, 'Next week'),
+                item(_Choice.pick, Icons.event, 'Pick a date'),
+                // The reminders of a series would stay behind.
+                if (!task.isRecurring && task.dueDate != null)
+                  item(_Choice.none, Icons.event_busy_outlined, 'No date'),
+                if (all) item(_Choice.delete, Icons.delete_outline, 'Delete'),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (choice == null || !context.mounted) return;
+
+    DateTime? to;
+    switch (choice) {
+      case _Choice.finish:
+        return _finish(context, ref);
+      case _Choice.delete:
+        return _delete(context, ref);
+      case _Choice.tomorrow:
+        to = DateTime(today.year, today.month, today.day + 1);
+      case _Choice.nextWeek:
+        to = DateTime(today.year, today.month, today.day + 7);
+      case _Choice.pick:
+        final DateTime first = DateTime(today.year - 2);
+        final DateTime due = task.dueDate ?? today;
+        to = await showDatePicker(
+          context: context,
+          initialDate: due.isBefore(first) ? first : due,
+          firstDate: first,
+          lastDate: DateTime(today.year + 5),
+        );
+        if (to == null || !context.mounted) return;
+      case _Choice.none:
+        break;
+    }
+    unawaited(announceChange(
+      context,
+      ref.read(tasksControllerProvider.notifier).move(task.id, to),
+      to == null
+          ? 'Took the date off "${task.title}"'
+          : 'Moved "${task.title}" to ${Dates.relativeDay(to, today)}',
+    ));
+  }
+
+  Widget _behind(Color color, IconData icon, Alignment side) => Container(
+        alignment: side,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(12)),
+        child: Icon(icon, color: Colors.white),
+      );
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return Dismissible(
+      key: ValueKey<String>('swipe-${task.id}'),
+      direction: task.isTerminal ? DismissDirection.endToStart : DismissDirection.horizontal,
+      background: _behind(const Color(0xFF10B981), Icons.check, Alignment.centerLeft),
+      secondaryBackground: _behind(scheme.primary, Icons.event, Alignment.centerRight),
+      // Never dismissed: the card goes, or stays, as the task does.
+      confirmDismiss: (DismissDirection way) async {
+        if (way == DismissDirection.startToEnd) {
+          _finish(context, ref);
+        } else {
+          unawaited(_menu(context, ref, all: false));
+        }
+        return false;
+      },
+      child: Semantics(
+        customSemanticsActions: <CustomSemanticsAction, VoidCallback>{
+          if (!task.isTerminal)
+            const CustomSemanticsAction(label: 'Finish'): () => _finish(context, ref),
+          const CustomSemanticsAction(label: 'Move to another day'): () =>
+              unawaited(_menu(context, ref, all: false)),
+          const CustomSemanticsAction(label: 'Delete'): () => _delete(context, ref),
+        },
+        child: TaskCard(
+          task: task,
+          pending: pending,
+          subtaskDone: subtaskDone,
+          subtaskTotal: subtaskTotal,
+          onTap: onTap,
+          onToggle: onToggle,
+          onLongPress: () => unawaited(_menu(context, ref, all: true)),
+        ),
+      ),
+    );
+  }
+}
+
+enum _Choice { finish, tomorrow, nextWeek, pick, none, delete }

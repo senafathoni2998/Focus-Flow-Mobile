@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -99,6 +100,7 @@ class QueueFlusher {
         onChanged,
     required void Function(QueuedOp op, String id, Map<String, dynamic>? row) onSent,
     required String? Function(Map<String, dynamic> task) versionUnder,
+    String? Function(Map<String, dynamic> task)? versionUnderMove,
     required void Function(Set<OpEntity> touched) onDrained,
     int Function() nowMs = _realNow,
   })  : _store = store,
@@ -107,6 +109,7 @@ class QueueFlusher {
         _onChanged = onChanged,
         _onSent = onSent,
         _versionUnder = versionUnder,
+        _versionUnderMove = versionUnderMove ?? versionUnder,
         _onDrained = onDrained,
         _nowMs = nowMs;
 
@@ -121,6 +124,9 @@ class QueueFlusher {
   /// The version of a task that the one the server has just answered with was made
   /// from, or null when something else about it is new as well.
   final String? Function(Map<String, dynamic> task) _versionUnder;
+
+  /// The same for a change of date alone.
+  final String? Function(Map<String, dynamic> task) _versionUnderMove;
   final void Function(Set<OpEntity> touched) _onDrained;
   final int Function() _nowMs;
 
@@ -219,6 +225,7 @@ class QueueFlusher {
     }
     _account = null;
     _replaced.clear();
+    _deletedHere.clear();
     _store.setScope(userId);
     // At once, not when the next one has been read. What is in here goes out under
     // the token of whoever is signed in.
@@ -322,7 +329,16 @@ class QueueFlusher {
       final bool neverSent = _doc.ops.any((QueuedOp o) =>
           o.assigns == op.target && o.attempts == 0 && o.id != _inFlightOpId);
       if (neverSent || refused != null) {
-        await _deleteHere(op.target);
+        final List<QueuedOp> before = <QueuedOp>[..._doc.ops, ..._doc.dead];
+        final Future<void> deleted = _deleteHere(op.target);
+        final Map<String, QueuedOp> after = <String, QueuedOp>{
+          for (final QueuedOp o in <QueuedOp>[..._doc.ops, ..._doc.dead]) o.id: o,
+        };
+        _deletedHere[op.id] = <(QueuedOp, QueuedOp?)>[
+          for (final QueuedOp o in before)
+            if (!identical(o, after[o.id])) (o, after[o.id]),
+        ];
+        await deleted;
         kick();
         return (outcome: SubmitOutcome.sent, response: null);
       }
@@ -332,7 +348,9 @@ class QueueFlusher {
       if (op.method == 'PATCH') return _createAgain(refused, op);
       // None of these shows on a row that was refused, so they would be made again
       // and again, and all of them count once the row is put right.
-      if (op.kind == OpKind.completeTask || isDeltaKind(op.kind)) {
+      if (op.kind == OpKind.completeTask ||
+          op.kind == OpKind.moveTask ||
+          isDeltaKind(op.kind)) {
         final String? why = refused.errorMessage;
         throw ApiException(refused.reason == DeadReason.orphaned
             ? 'What this belongs to is not on the server yet. See "Unsent changes" in Settings.'
@@ -431,6 +449,7 @@ class QueueFlusher {
         status: res.status,
         hadResponse: res.hadResponse,
         hasRetryAfter: res.retryAfterSeconds != null,
+        attempts: head.attempts,
       );
 
       switch (outcome) {
@@ -448,7 +467,9 @@ class QueueFlusher {
           // Remove it WITHOUT dead-lettering. The user is looking at the editor
           // and gets the server's own message inline, exactly as before.
           final int i = _indexOfSent(head);
-          if (i >= 0) await _commit(_doc.copyWith(ops: _without(i)));
+          if (i >= 0) {
+            await _commit(_doc.copyWith(ops: _notWaitingFor(head, _without(i))));
+          }
           _state = FlushState.idle;
           throw ApiException(
             res.message ?? 'Could not save this change.',
@@ -585,6 +606,7 @@ class QueueFlusher {
         status: res.status,
         hadResponse: res.hadResponse,
         hasRetryAfter: res.retryAfterSeconds != null,
+        attempts: head.attempts,
       );
 
       switch (outcome) {
@@ -699,15 +721,20 @@ class QueueFlusher {
       _offlineStreak = 0;
       return;
     }
-    final List<QueuedOp> remaining = _without(i);
+    List<QueuedOp> remaining = _without(i);
     Map<String, String> idMap = _doc.idMap;
 
     final String? assigns = head.assigns;
     final String? idPath = resolved.idPath;
-    if (assigns != null && idPath != null) {
-      final String? serverId = _extractId(res.body, idPath);
-      if (serverId != null) {
-        idMap = _prune(<String, String>{...idMap, assigns: serverId});
+    if (assigns != null) {
+      final String? answer = head.kind == OpKind.completeTask
+          ? _beforeOf(res.body)
+          : (idPath == null ? null : _extractId(res.body, idPath));
+      if (answer != null) {
+        idMap = _prune(<String, String>{...idMap, assigns: answer});
+      } else if (!head.isCreate) {
+        // An older server: there is nothing to take it back with.
+        remaining = _notWaitingFor(head, remaining);
       }
     }
 
@@ -733,11 +760,14 @@ class QueueFlusher {
   }
 
   void _noteReplaced(QueuedOp op, TransportResult res) {
-    final Object? row = res.body?['task'];
+    final Object? row = _rowOf(op, res);
     if (row is! Map) return;
-    // An edit names the version it was made on. Ticking a task off does not.
-    final Object? version =
-        op.body?[kPreconditionKey] ?? _versionUnder(Map<String, dynamic>.from(row));
+    final bool moved = op.kind == OpKind.moveTask ||
+        op.kind == OpKind.updateTask && op.body?.keys.join() == 'dueDate';
+    // An edit names the version it was made on. Ticking a task off or moving it
+    // does not.
+    final Object? version = op.body?[kPreconditionKey] ??
+        (moved ? _versionUnderMove : _versionUnder)(Map<String, dynamic>.from(row));
     final DateTime? before = DateTime.tryParse('$version');
     final DateTime? after = DateTime.tryParse('${row['updatedAt']}');
     // Only ever forwards, so that following the chain has an end.
@@ -757,6 +787,22 @@ class QueueFlusher {
     return op.copyWith(body: <String, dynamic>{...op.body!, kPreconditionKey: version});
   }
 
+  /// The task or other row in the answer to [op].
+  Object? _rowOf(QueuedOp op, TransportResult res) {
+    // Moving answers with a list, of the one task that was asked about.
+    if (op.kind == OpKind.moveTask) {
+      final Object? rows = res.body?['tasks'];
+      return rows is List ? rows.firstOrNull : null;
+    }
+    return res.body?[switch (op.entity) {
+      OpEntity.task => 'task',
+      OpEntity.list => 'list',
+      OpEntity.session => 'session',
+      OpEntity.goal => 'goal',
+      OpEntity.habit => 'habit',
+    }];
+  }
+
   /// Say what became of [op], with the row the server answered with, if any.
   ///
   /// The envelope key differs per entity (`{task: …}`, `{list: …}`), so this
@@ -765,14 +811,7 @@ class QueueFlusher {
   /// response, and the drawer never learned the row's real id from the queue.
   void _emitSent(QueuedOp op, TransportResult res) {
     if (_disposed) return;
-    final String envelope = switch (op.entity) {
-      OpEntity.task => 'task',
-      OpEntity.list => 'list',
-      OpEntity.session => 'session',
-      OpEntity.goal => 'goal',
-      OpEntity.habit => 'habit',
-    };
-    final Object? row = res.body?[envelope];
+    final Object? row = _rowOf(op, res);
     _onSent(
       op,
       _doc.idMap[op.target] ?? op.target,
@@ -851,7 +890,7 @@ class QueueFlusher {
     // write. Sending them would produce one 404 and one baffling dead letter per
     // dependent, all from a single cause.
     final String? assigns = head.assigns;
-    if (assigns != null) {
+    if (assigns != null && head.isCreate) {
       if (!mayExist(dying.single) &&
           remaining.any((QueuedOp o) => o.isDelete && o.target == assigns)) {
         // It was deleted while it waited, so there is nobody to tell.
@@ -873,6 +912,9 @@ class QueueFlusher {
       }
     }
 
+    // What was to take back a change that never happened has nothing left to do.
+    remaining = _notWaitingFor(head, remaining);
+
     List<QueuedOp> dead = <QueuedOp>[..._doc.dead, ...dying];
     int dropped = _doc.droppedDead;
     if (dead.length > kMaxDead) {
@@ -883,6 +925,74 @@ class QueueFlusher {
 
     await _commit(
         _doc.copyWith(ops: remaining, dead: dead, droppedDead: dropped));
+  }
+
+  /// [ops] without those that need the answer to [op].
+  List<QueuedOp> _notWaitingFor(QueuedOp op, List<QueuedOp> ops) {
+    final String? answer = op.isCreate ? null : op.assigns;
+    if (answer == null) return ops;
+    return ops.where((QueuedOp o) => !o.deps.contains(answer)).toList();
+  }
+
+  static String? _beforeOf(Map<String, dynamic>? body) {
+    // Empty: that was the last of the series, and there is no rolling back.
+    if (body?['recurred'] == false) return '';
+    final Object? before = body?['before'];
+    return before is Map ? jsonEncode(before) : null;
+  }
+
+  // --- taking back -----------------------------------------------------------
+
+  /// What a delete took out of the queue without sending anything, by the id of
+  /// the delete: what each row was, and what was left of it.
+  final Map<String, List<(QueuedOp, QueuedOp?)>> _deletedHere =
+      <String, List<(QueuedOp, QueuedOp?)>>{};
+
+  /// Whether [takeBack] can still do something about [op].
+  bool canTakeBack(QueuedOp op) =>
+      _deletedHere.containsKey(op.id) ||
+      op.assigns == null ||
+      _doc.idMap.containsKey(op.assigns) ||
+      _doc.ops.any((QueuedOp o) => o.id == op.id);
+
+  /// Take back the change that [op] made. If the server cannot have heard of it, it
+  /// only leaves the queue. Otherwise [opposite] goes in line behind it.
+  Future<void> takeBack(QueuedOp op, QueuedOp opposite) async {
+    final List<(QueuedOp, QueuedOp?)>? deleted = _deletedHere.remove(op.id);
+    if (deleted != null) return _putBack(deleted);
+
+    bool unheard(QueuedOp o) =>
+        o.id == op.id &&
+        (o.reason == DeadReason.rejected ||
+            o.reason == null && o.attempts == 0 && o.id != _inFlightOpId);
+    if (_doc.ops.any(unheard) || _doc.dead.any(unheard)) {
+      await _commit(_doc.copyWith(
+        ops: _doc.ops.where((QueuedOp o) => o.id != op.id).toList(),
+        dead: _doc.dead.where((QueuedOp o) => o.id != op.id).toList(),
+      ));
+      kick();
+      return;
+    }
+    if (canTakeBack(op)) await submit(opposite);
+  }
+
+  Future<void> _putBack(List<(QueuedOp, QueuedOp?)> deleted) async {
+    final List<QueuedOp> ops = <QueuedOp>[..._doc.ops];
+    final List<QueuedOp> dead = <QueuedOp>[..._doc.dead];
+    for (final (QueuedOp was, QueuedOp? left) in deleted) {
+      if (left != null) {
+        // Only if nothing has happened to what was left of it since.
+        final bool untouched = left.id != _inFlightOpId &&
+            (ops.any((QueuedOp o) => identical(o, left)) ||
+                dead.any((QueuedOp o) => identical(o, left)));
+        if (!untouched) continue;
+        ops.remove(left);
+        dead.remove(left);
+      }
+      (was.reason == null ? ops : dead).add(was);
+    }
+    await _commit(_doc.copyWith(ops: inOrder(ops), dead: dead));
+    kick();
   }
 
   // --- rows that the server refused ------------------------------------------

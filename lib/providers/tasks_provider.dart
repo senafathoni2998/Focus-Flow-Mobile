@@ -2,12 +2,25 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/date_format.dart';
 import '../core/offline/queue_flusher.dart';
 import '../core/offline/queue_op.dart';
+import '../core/offline/task_overlay.dart';
 import '../models/task.dart';
 import 'providers.dart';
 import 'server_list_controller.dart';
 import 'write_queue_provider.dart';
+
+/// What became of a change that can be taken back. [canUndo] is false when the
+/// server is too old to say how.
+typedef Changed = ({SubmitOutcome outcome, bool recurred, bool canUndo});
+
+/// A change under way. [undo] may be called at once, before [done].
+class TaskChange {
+  TaskChange(this.done, this.undo);
+  final Future<Changed> done;
+  final Future<void> Function() undo;
+}
 
 /// The tasks the server knows. Every task reader watches `allTasksProvider`,
 /// which folds the pending writes on top.
@@ -59,17 +72,36 @@ class TasksController extends ServerListController<Task> {
   /// The version of a task that [row] was made from, if all that is new about it is
   /// whether it is done. Null when there is more: somebody else was there first, or
   /// a repeating task has moved on to its next date.
-  String? versionUnder(Map<String, dynamic> row) {
+  String? versionUnder(Map<String, dynamic> row, {bool moved = false}) {
     final Task after = parse(row);
     final Task? before = held.where((Task t) => t.id == after.id).firstOrNull;
-    if (before == null || _butForStatus(before) != _butForStatus(after)) return null;
+    if (before == null || _butForStatus(before, moved) != _butForStatus(after, moved)) return null;
     return before.updatedAt?.toUtc().toIso8601String();
   }
 
-  static String _butForStatus(Task t) => jsonEncode(t.toJson()
-    ..remove('status')
-    ..remove('completedAt')
-    ..remove('updatedAt'));
+  static String _butForStatus(Task t, bool moved) {
+    final Map<String, dynamic> row = t.toJson()
+      ..remove('status')
+      ..remove('completedAt')
+      ..remove('updatedAt');
+    // Moving one of a series takes its start and reminders along.
+    if (moved) {
+      row
+        ..remove('dueDate')
+        ..remove('startDate')
+        ..remove('reminders');
+    }
+    return jsonEncode(row);
+  }
+
+  /// The tasks as they are on the screen, with what is still to be sent.
+  List<Task> get _shown => applyQueue(held, <QueuedOp>[..._queue.doc.ops, ..._queue.doc.dead],
+      _queue.doc.idMap);
+
+  Task? _find(String id) {
+    final String mapped = _queue.doc.idMap[id] ?? id;
+    return _shown.where((Task t) => t.id == id || t.id == mapped).firstOrNull;
+  }
 
   String _titleOf(String id) {
     for (final Task t in held) {
@@ -146,46 +178,110 @@ class TasksController extends ServerListController<Task> {
     return (await _queue.submit(op)).outcome;
   }
 
+  QueuedOp _op(
+    OpKind kind,
+    String id, {
+    Map<String, dynamic>? body,
+    String? assigns,
+    String? key,
+  }) {
+    final Object? of = body?['of'];
+    return QueuedOp(
+      id: newOpId(),
+      seq: 0,
+      kind: kind,
+      target: id,
+      assigns: assigns,
+      deps: <String>[..._depsFor(id, body), if (of is String) of],
+      body: body,
+      key: key,
+      summary: summaryFor(kind, body, _titleOf(id)),
+      createdAtMs: _now,
+    );
+  }
+
+  /// Send [op], which [opposite] takes back.
+  TaskChange _change(QueuedOp op, QueuedOp opposite) {
+    final QueueFlusher queue = _queue;
+    return TaskChange(
+      queue.submit(op).then((r) => (
+            outcome: r.outcome,
+            recurred: r.response?['recurred'] == true,
+            canUndo: queue.canTakeBack(op),
+          )),
+      () => queue.takeBack(op, opposite),
+    );
+  }
+
+  static String _day(DateTime? d) => d == null ? '' : Dates.ymd(d);
+
   /// Complete (or roll a recurring task forward).
   ///
   /// `recurred` is only known when the write actually reached the server. Queued
   /// offline it is false and no "moved to its next date" notice appears — the
   /// honest answer, since the next occurrence is computed server-side from the
   /// rule's anchorMode and completedCount and cannot be guessed here.
-  Future<({SubmitOutcome outcome, bool recurred})> complete(String id) async {
-    final QueuedOp op = QueuedOp(
-      id: newOpId(),
-      seq: 0,
-      kind: OpKind.completeTask,
-      target: id,
-      deps: _depsFor(id, null),
-      // MANDATORY. For a recurring task the server rolls the row forward AND
-      // increments completedCount, so a bare retry would skip an occurrence the
-      // user never did.
-      key: newIdempotencyKey(),
-      summary: summaryFor(OpKind.completeTask, null, _titleOf(id)),
-      createdAtMs: _now,
+  TaskChange finish(String id) {
+    final Task? task = _find(id);
+    final String former = task?.status ?? 'todo';
+    final bool repeats = task?.isRecurring ?? false;
+    final String? before = repeats ? newLocalId() : null;
+    return _change(
+      _op(
+        OpKind.completeTask,
+        id,
+        assigns: before,
+        // MANDATORY. For a recurring task the server rolls the row forward AND
+        // increments completedCount, so a bare retry would skip an occurrence the
+        // user never did.
+        key: newIdempotencyKey(),
+      ),
+      repeats
+          ? _op(OpKind.reopenTask, id, body: <String, dynamic>{
+              'of': before,
+              'status': former,
+              'dueDate': _day(task!.dueDate),
+            })
+          : _op(OpKind.updateTask, id, body: <String, dynamic>{'status': former}),
     );
-    final ({SubmitOutcome outcome, Map<String, dynamic>? response}) r =
-        await _queue.submit(op);
-    final Object? recurred = r.response?['recurred'];
-    return (outcome: r.outcome, recurred: recurred is bool && recurred);
   }
 
-  Future<SubmitOutcome> delete(String id) async {
-    final QueuedOp op = QueuedOp(
-      id: newOpId(),
-      seq: 0,
-      kind: OpKind.deleteTask,
-      target: id,
-      deps: _depsFor(id, null),
+  Future<({SubmitOutcome outcome, bool recurred})> complete(String id) async {
+    final Changed done = await finish(id).done;
+    return (outcome: done.outcome, recurred: done.recurred);
+  }
+
+  /// Delete a task with its steps.
+  TaskChange remove(String id) {
+    final List<Task> shown = _shown;
+    final List<Task> gone = <Task>[if (_find(id) case final Task task) task];
+    for (int i = 0; i < gone.length; i++) {
+      gone.addAll(shown.where((Task t) => t.parentTaskId == gone[i].id));
+    }
+    final String trash = newLocalId();
+    return _change(
       // No key. deleteTask 404s when the row is gone and the queue treats that
       // as success: ids are server cuids and are never reused, so a 404 can only
       // mean "already deleted".
-      summary: summaryFor(OpKind.deleteTask, null, _titleOf(id)),
-      createdAtMs: _now,
+      _op(OpKind.deleteTask, id, assigns: trash),
+      _op(OpKind.restoreTask, id, body: <String, dynamic>{
+        'of': trash,
+        'rows': <Map<String, dynamic>>[for (final Task t in gone) t.toJson()],
+      }),
     );
-    return (await _queue.submit(op)).outcome;
+  }
+
+  Future<SubmitOutcome> delete(String id) async => (await remove(id).done).outcome;
+
+  /// Put a task on another day, or on none. Of a series only this one moves, where
+  /// an edit of the date moves them all.
+  TaskChange move(String id, DateTime? to) {
+    final Task? task = _find(id);
+    QueuedOp onto(DateTime? day) => task?.isRecurring ?? false
+        ? _op(OpKind.moveTask, id,
+            body: <String, dynamic>{'to': day == null ? null : Dates.ymd(day)})
+        : _op(OpKind.updateTask, id, body: <String, dynamic>{'dueDate': _day(day)});
+    return _change(onto(to), onto(task?.dueDate));
   }
 }
 

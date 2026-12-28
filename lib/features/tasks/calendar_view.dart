@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/today_provider.dart';
-import 'task_card.dart';
+import 'task_actions.dart';
 
 /// Month grid keyed by due date, ported from the web `TaskCalendarView`.
 ///
@@ -151,7 +151,7 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
             Text('Nothing due this day.', style: TextStyle(color: scheme.outline))
           else
             for (final t in selectedTasks) ...[
-              TaskCard(
+              TaskRow(
                 task: t,
                 onTap: () => widget.onTap(t),
                 onToggle: () => widget.onToggle(t),

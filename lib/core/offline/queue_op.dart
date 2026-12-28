@@ -1,8 +1,9 @@
+import 'dart:convert';
 import 'dart:math';
 
 /// One pending write intent, and every policy decision the queue makes about it.
 ///
-/// This file is deliberately pure — `dart:math` and nothing else. No Flutter, no
+/// This file is deliberately pure — `dart:math` and `dart:convert`. No Flutter, no
 /// IO, no Dio. Everything that decides whether a write is duplicated, lost or
 /// retried forever lives here, so the whole policy surface can be read in one
 /// sitting and covered by plain unit tests on a machine with no device attached.
@@ -50,6 +51,10 @@ enum OpKind {
   // coalesced — see [isDeltaKind] and [coalesceDelta].
   adjustGoalProgress,
   checkInHabit,
+  moveTask,
+  // These two take something back that needs the answer to what they take back.
+  reopenTask,
+  restoreTask,
 }
 
 /// True for the two ops that ADD to a value rather than setting it.
@@ -249,7 +254,10 @@ class QueuedOp {
         OpKind.createTask ||
         OpKind.updateTask ||
         OpKind.completeTask ||
-        OpKind.deleteTask =>
+        OpKind.deleteTask ||
+        OpKind.moveTask ||
+        OpKind.reopenTask ||
+        OpKind.restoreTask =>
           OpEntity.task,
         OpKind.createList || OpKind.deleteList => OpEntity.list,
         OpKind.createSession ||
@@ -278,6 +286,19 @@ class QueuedOp {
   /// that IS gone, behind a Retry button that could never succeed.
   bool get isDelete => isDeleteKind(kind);
 
+  /// Whether [assigns] is the id of a row. On anything else it stands for what the
+  /// server answers, which the op that takes it back needs: `before` of a repeating
+  /// task that rolled on, or the `trashId` of a deleted one.
+  bool get isCreate => switch (kind) {
+        OpKind.createTask ||
+        OpKind.createList ||
+        OpKind.createSession ||
+        OpKind.createGoal ||
+        OpKind.createHabit =>
+          true,
+        _ => false,
+      };
+
   /// Whether the row is off its list once this is sent. Archiving does that too:
   /// `GET /goals` and `GET /habits` leave those out.
   bool get removes =>
@@ -295,7 +316,10 @@ class QueuedOp {
         OpKind.createHabit ||
         OpKind.setHabitArchived ||
         OpKind.adjustGoalProgress ||
-        OpKind.checkInHabit =>
+        OpKind.checkInHabit ||
+        OpKind.moveTask ||
+        OpKind.reopenTask ||
+        OpKind.restoreTask =>
           'POST',
         OpKind.updateTask || OpKind.updateGoal || OpKind.updateHabit => 'PATCH',
         OpKind.deleteTask ||
@@ -530,7 +554,34 @@ Resolution resolve(QueuedOp op, Map<String, String> idMap) {
     }
   }
 
+  // What the server answered to the op that this one takes back, once it has.
+  final Object? of = op.body?['of'];
+  final String? answer = of is String ? idMap[of] : null;
+  if (of is String && answer == null) missing.add(of);
+
   if (missing.isNotEmpty) return Resolution.blocked(missing);
+
+  String method = op.method;
+  switch (op.kind) {
+    case OpKind.moveTask:
+      body = <String, dynamic>{
+        'moves': <Map<String, dynamic>>[
+          <String, dynamic>{'id': target, 'to': op.body?['to']},
+        ],
+      };
+    case OpKind.reopenTask:
+      // Empty: that was the last of the series, so it is reopened like any task.
+      if (answer!.isEmpty) {
+        method = 'PATCH';
+        body = <String, dynamic>{'status': op.body?['status']};
+      } else {
+        body = jsonDecode(answer) as Map<String, dynamic>;
+      }
+    case OpKind.restoreTask:
+      body = null;
+    default:
+      break;
+  }
 
   final String path = switch (op.kind) {
     OpKind.createTask => '/tasks',
@@ -549,6 +600,10 @@ Resolution resolve(QueuedOp op, Map<String, String> idMap) {
     OpKind.updateHabit || OpKind.deleteHabit => '/habits/$target',
     OpKind.setHabitArchived => '/habits/$target/archive',
     OpKind.checkInHabit => '/habits/$target/checkin',
+    OpKind.moveTask => '/tasks/move',
+    OpKind.reopenTask =>
+      method == 'PATCH' ? '/tasks/$target' : '/tasks/$target/complete/undo',
+    OpKind.restoreTask => '/trash/$answer/restore',
   };
 
   final String? idPath = switch (op.kind) {
@@ -557,11 +612,12 @@ Resolution resolve(QueuedOp op, Map<String, String> idMap) {
     OpKind.createSession => 'session.id',
     OpKind.createGoal => 'goal.id',
     OpKind.createHabit => 'habit.id',
+    OpKind.deleteTask => 'trashId',
     _ => null,
   };
 
   return Resolution.ready(ResolvedOp(
-    method: op.method,
+    method: method,
     path: path,
     body: body,
     key: op.key,
@@ -580,9 +636,18 @@ OpOutcome classify({
   required int? status,
   required bool hadResponse,
   bool hasRetryAfter = false,
+  int attempts = 0,
 }) {
   if (!hadResponse || status == null) return OpOutcome.retryTransport;
   if (status >= 200 && status < 300) return OpOutcome.succeeded;
+
+  // Sent before, without an answer, and now there is nothing left to take back:
+  // it was the first one that did it.
+  if (attempts > 0 &&
+      (kind == OpKind.reopenTask && status == 409 ||
+          kind == OpKind.restoreTask && status == 404)) {
+    return OpOutcome.succeeded;
+  }
 
   // A delete whose row is already gone achieved exactly what was asked. Task ids
   // are server cuids and are never reused, so a 404 here can only mean "already
@@ -660,7 +725,10 @@ bool isDeleteKind(OpKind kind) => switch (kind) {
       OpKind.updateHabit ||
       OpKind.setHabitArchived ||
       OpKind.adjustGoalProgress ||
-      OpKind.checkInHabit =>
+      OpKind.checkInHabit ||
+      OpKind.moveTask ||
+      OpKind.reopenTask ||
+      OpKind.restoreTask =>
         false,
     };
 
@@ -892,7 +960,10 @@ String summaryFor(OpKind kind, Map<String, dynamic>? body, String fallbackTitle)
     OpKind.createTask ||
     OpKind.updateTask ||
     OpKind.completeTask ||
-    OpKind.deleteTask =>
+    OpKind.deleteTask ||
+    OpKind.moveTask ||
+    OpKind.reopenTask ||
+    OpKind.restoreTask =>
       'task',
     OpKind.createList || OpKind.deleteList => 'list',
     OpKind.createSession ||
@@ -918,6 +989,9 @@ String summaryFor(OpKind kind, Map<String, dynamic>? body, String fallbackTitle)
     OpKind.updateTask => 'Edit $subject',
     OpKind.completeTask => 'Complete $subject',
     OpKind.deleteTask => 'Delete $subject',
+    OpKind.moveTask => 'Move $subject',
+    OpKind.reopenTask => 'Reopen $subject',
+    OpKind.restoreTask => 'Restore $subject',
     OpKind.createList => 'New list $subject',
     OpKind.deleteList => 'Delete list $subject',
     OpKind.createSession => 'Focus session',

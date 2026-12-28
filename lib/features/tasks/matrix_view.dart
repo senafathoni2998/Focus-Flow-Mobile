@@ -5,7 +5,7 @@ import '../../core/date_format.dart';
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/today_provider.dart';
-import 'task_card.dart';
+import 'task_actions.dart';
 
 /// Eisenhower matrix, ported from the web `TaskMatrixView`.
 ///
@@ -131,7 +131,7 @@ class _QuadrantSection extends StatelessWidget {
           )
         else
           for (final t in tasks) ...[
-            TaskCard(task: t, onTap: () => onTap(t), onToggle: () => onToggle(t)),
+            TaskRow(task: t, onTap: () => onTap(t), onToggle: () => onToggle(t)),
             const SizedBox(height: 8),
           ],
       ],

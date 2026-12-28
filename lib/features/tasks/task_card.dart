@@ -13,6 +13,7 @@ class TaskCard extends StatelessWidget {
     required this.task,
     required this.onToggle,
     required this.onTap,
+    this.onLongPress,
     this.subtaskDone = 0,
     this.subtaskTotal = 0,
     this.pending,
@@ -25,6 +26,7 @@ class TaskCard extends StatelessWidget {
 
   final VoidCallback onToggle;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final int subtaskDone;
   final int subtaskTotal;
 
@@ -43,6 +45,7 @@ class TaskCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
           child: Row(

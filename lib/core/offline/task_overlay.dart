@@ -239,6 +239,40 @@ List<Task> applyQueue(
               (Map<String, dynamic> r) => r['parentTaskId'] == goneId);
         }
 
+      case OpKind.moveTask:
+        {
+          if (isDead) break; // still on its old day
+          final int i = indexOf(op.target);
+          if (i < 0) break;
+          rows[i] = <String, dynamic>{...rows[i], 'dueDate': op.body?['to']};
+        }
+
+      case OpKind.reopenTask:
+        {
+          if (isDead) break;
+          final int i = indexOf(op.target);
+          final Map<String, dynamic>? body = op.body;
+          if (i < 0 || body == null) break;
+          rows[i] = <String, dynamic>{
+            ...applyPatchToTaskJson(
+                rows[i], <String, dynamic>{'status': body['status'], 'dueDate': body['dueDate']}),
+            'completedAt': null,
+          };
+        }
+
+      case OpKind.restoreTask:
+        {
+          if (isDead) break; // still deleted
+          // As they were when they were deleted: the server may have dropped
+          // them by now.
+          final Object? gone = op.body?['rows'];
+          if (gone is! List) break;
+          for (final Object? row in gone) {
+            if (row is! Map || indexOf('${row['id']}') >= 0) continue;
+            rows.add(Map<String, dynamic>.from(row));
+          }
+        }
+
       case OpKind.createList:
       case OpKind.deleteList:
       case OpKind.createSession:
@@ -280,7 +314,7 @@ Map<String, PendingState> pendingStateByEntityId(
     // One map per entity. Tasks and lists have separate id namespaces, so a
     // single flat map would put a list id where a task lookup could find it.
     if (op.entity != entity) return;
-    final String id = op.assigns ?? op.target;
+    final String id = op.isCreate ? op.assigns ?? '' : op.target;
     if (id.isEmpty) return;
     // `failed` outranks `sending`, which outranks `queued`: a row with one dead
     // op and one waiting op is a problem the user needs to see.

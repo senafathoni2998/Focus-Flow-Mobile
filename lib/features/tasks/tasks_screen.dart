@@ -12,7 +12,8 @@ import '../../widgets/common.dart';
 import '../focus/focus_screen.dart';
 import 'calendar_view.dart';
 import 'matrix_view.dart';
-import 'task_card.dart';
+import 'quick_add_sheet.dart';
+import 'task_actions.dart';
 import 'task_editor_screen.dart';
 import 'tasks_drawer.dart';
 
@@ -63,49 +64,19 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
 
   Future<void> _toggle(Task t) async {
     final ctrl = ref.read(tasksControllerProvider.notifier);
+    if (!t.isTerminal) {
+      return announceChange(context, ctrl.finish(t.id), 'Finished "${t.title}"');
+    }
     try {
-      if (t.isTerminal) {
-        final outcome = await ctrl.update(t.id, {'status': 'todo'});
-        if (outcome == SubmitOutcome.deferred && mounted) showOfflineSaved(context);
-      } else {
-        final res = await ctrl.complete(t.id);
-        if (!mounted) return;
-        if (res.recurred) {
-          showInfo(context, 'Recurring task moved to its next date');
-        } else if (res.outcome == SubmitOutcome.deferred) {
-          // Deliberately not claiming it recurred: the next occurrence is
-          // computed server-side from the rule's anchor and count, so offline we
-          // genuinely do not know it yet.
-          showOfflineSaved(context);
-        }
-      }
+      final outcome = await ctrl.update(t.id, {'status': 'todo'});
+      if (outcome == SubmitOutcome.deferred && mounted) showOfflineSaved(context);
     } catch (e) {
       if (mounted) showError(context, e);
     }
   }
 
-  Future<void> _delete(Task t) async {
-    try {
-      final outcome = await ref.read(tasksControllerProvider.notifier).delete(t.id);
-      if (!mounted) return;
-      showInfo(
-          context,
-          outcome == SubmitOutcome.deferred
-              ? 'Deleted — will sync when you\'re back online'
-              : 'Task deleted');
-    } catch (e) {
-      if (mounted) showError(context, e);
-    }
-  }
-
-  void _openEditor([Task? task]) {
-    final f = ref.read(taskFilterProvider);
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => TaskEditorScreen(
-        task: task,
-        presetListId: task == null && f.listId != null && f.listId != 'inbox' ? f.listId : null,
-      ),
-    ));
+  void _openEditor(Task task) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskEditorScreen(task: task)));
   }
 
   PopupMenuItem<String> _menuItem(String value, IconData icon, String label) => PopupMenuItem(
@@ -217,7 +188,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton(
-        onPressed: () => _openEditor(),
+        onPressed: () => QuickAddSheet.show(context),
         tooltip: 'New task',
         child: const Icon(Icons.add),
       ),
@@ -258,32 +229,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                       final t = visible[i];
                       final subs = subtasksByParent[t.id] ?? const [];
                       final done = subs.where((s) => s.isCompleted).length;
-                      return Dismissible(
-                        key: ValueKey(t.id),
-                        direction: DismissDirection.endToStart,
-                        background: Container(
-                          alignment: Alignment.centerRight,
-                          padding: const EdgeInsets.only(right: 20),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.error,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Icon(Icons.delete, color: Colors.white),
-                        ),
-                        confirmDismiss: (_) => confirmDialog(
-                          context,
-                          title: 'Delete task',
-                          message: 'Delete "${t.title}"? Subtasks will be removed too.',
-                        ),
-                        onDismissed: (_) => _delete(t),
-                        child: TaskCard(
-                          pending: pendingStates[t.id],
-                          task: t,
-                          subtaskDone: done,
-                          subtaskTotal: subs.length,
-                          onToggle: () => _toggle(t),
-                          onTap: () => _openEditor(t),
-                        ),
+                      return TaskRow(
+                        pending: pendingStates[t.id],
+                        task: t,
+                        subtaskDone: done,
+                        subtaskTotal: subs.length,
+                        onToggle: () => _toggle(t),
+                        onTap: () => _openEditor(t),
                       );
                     },
                   ),

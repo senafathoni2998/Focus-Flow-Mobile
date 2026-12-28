@@ -25,7 +25,8 @@ class _RecordingTasks extends TasksController {
   final List<Map<String, dynamic>> saved;
 
   @override
-  Future<SubmitOutcome> delete(String id) => throw ApiException('This step cannot go');
+  TaskChange remove(String id) =>
+      TaskChange(Future<Changed>.error(ApiException('This step cannot go')), () async {});
 
   /// What the next create waits for, when set. It may be told to fail.
   Completer<void>? answer;
@@ -383,6 +384,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byType(FloatingActionButton));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('All details'));
+      await tester.pumpAndSettle();
       expect(find.text('Inbox'), findsOneWidget);
       await tester.enterText(field('Title'), 'Write the report');
       await tester.tap(find.text('Create task'));
@@ -425,6 +428,8 @@ void main() {
       expect(find.widgetWithText(AppBar, 'Work'), findsOneWidget);
 
       await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All details'));
       await tester.pumpAndSettle();
       await tester.enterText(field('Title'), 'Write the report');
       await tester.tap(find.text('Create task'));

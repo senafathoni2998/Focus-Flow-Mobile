@@ -226,6 +226,9 @@ List<Habit> applyHabitQueue(
 
       case OpKind.createTask:
       case OpKind.updateTask:
+      case OpKind.moveTask:
+      case OpKind.reopenTask:
+      case OpKind.restoreTask:
       case OpKind.completeTask:
       case OpKind.deleteTask:
       case OpKind.createList:

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,6 +14,7 @@ import '../../core/offline/queue_op.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
+import 'task_actions.dart';
 
 /// Create or edit a task. Passing [task] switches to edit mode (adds the subtasks
 /// section + a delete action).
@@ -19,12 +22,13 @@ class TaskEditorScreen extends ConsumerStatefulWidget {
   const TaskEditorScreen({
     super.key,
     this.task,
-    this.presetListId,
+    this.preset,
     this.presetTitle,
     this.presetDescription,
   });
   final Task? task;
-  final String? presetListId;
+  /// What quick add has read of a new task, as the body that it would have sent.
+  final Map<String, dynamic>? preset;
   /// Prefilled when a new task starts from somewhere else — currently the
   /// Android share sheet. Ignored when editing an existing task.
   final String? presetTitle;
@@ -56,15 +60,18 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   void initState() {
     super.initState();
     final t = widget.task;
-    _title = TextEditingController(text: t?.title ?? widget.presetTitle ?? '');
+    final preset = widget.preset ?? const <String, dynamic>{};
+    _title = TextEditingController(
+        text: t?.title ?? preset['title'] as String? ?? widget.presetTitle ?? '');
     _desc = TextEditingController(text: t?.description ?? widget.presetDescription ?? '');
-    _priority = t?.priority ?? 'medium';
-    _dueDate = t?.dueDate;
-    _listId = t?.listId ?? widget.presetListId;
+    _priority = t?.priority ?? preset['priority'] as String? ?? 'medium';
+    _dueDate = t?.dueDate ?? Dates.parse(preset['dueDate']);
+    _listId = t?.listId ?? preset['listId'] as String?;
     _goalId = t?.goalId;
-    _recurrence = t?.recurrence?.freq;
-    _tags.addAll((t?.tags ?? []).map((e) => e.name));
-    _reminders.addAll((t?.reminders ?? []).map((e) => e.triggerAt));
+    _recurrence = t?.recurrence?.freq ?? preset['recurrence'] as String?;
+    _tags.addAll(t?.tags.map((e) => e.name) ?? (preset['tags'] as List<String>? ?? const []));
+    _reminders.addAll(t?.reminders.map((e) => e.triggerAt) ??
+        (preset['reminders'] as List<String>? ?? const []).map((e) => Dates.parse(e)!));
     final queue = ref.read(queueFlusherProvider);
     final account = queue.account;
     _stillMine = () => queue.account == account;
@@ -224,6 +231,9 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           if (_tags.isNotEmpty) 'tags': _tags,
           if (_reminders.isNotEmpty) 'reminders': _reminders.map(Dates.utcIso).toList(),
           if (_recurrence != null) 'recurrence': _recurrence,
+          // Has no field here.
+          if (widget.preset?['timeEstimateMin'] != null)
+            'timeEstimateMin': widget.preset!['timeEstimateMin'],
         });
       }
       if (mounted) {
@@ -239,19 +249,12 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     }
   }
 
-  Future<void> _deleteTask() async {
-    final ok = await confirmDialog(
-      context,
-      title: 'Delete task?',
-      message: 'This also deletes its subtasks. This cannot be undone.',
-    );
-    if (!ok) return;
-    try {
-      await ref.read(tasksControllerProvider.notifier).delete(widget.task!.id);
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) showError(context, e);
-    }
+  /// No question first: the snack bar can take it back.
+  void _deleteTask() {
+    final TaskChange change =
+        ref.read(tasksControllerProvider.notifier).remove(widget.task!.id);
+    unawaited(announceChange(context, change, 'Deleted "${widget.task!.title}"'));
+    Navigator.of(context).pop();
   }
 
   @override
@@ -484,7 +487,10 @@ class _SubtasksSection extends ConsumerWidget {
               ),
               trailing: IconButton(
                 icon: const Icon(Icons.clear, size: 18),
-                onPressed: () => change((tasks) => tasks.delete(s.id)),
+                onPressed: () => unawaited(announceChange(
+                    context,
+                    ref.read(tasksControllerProvider.notifier).remove(s.id),
+                    'Deleted "${s.title}"')),
               ),
             )),
         Row(

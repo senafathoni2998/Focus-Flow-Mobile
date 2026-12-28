@@ -172,6 +172,10 @@ production access. Organisation accounts, and personal accounts created before
 
 ## 8. Promote — by hand, on purpose
 
+First, on a phone with that very release from the testing track: start a short
+break, close the app, and wait for "Break is over". Only a release build is
+shrunk, so nothing before this has run what shows it.
+
 Play Console → Internal (or Closed) testing → the release → **Promote release →
 Production** — offered only once production access is granted (step 7b).
 Staged rollout is available there. A tag cannot reach every user's phone on its own.

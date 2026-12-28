@@ -7,6 +7,7 @@ import '../core/offline/queue_flusher.dart';
 import '../core/offline/queue_op.dart';
 import '../core/offline/task_overlay.dart';
 import '../core/offline/write_queue_store.dart';
+import '../models/kept_focus.dart';
 import 'providers.dart';
 import 'goals_provider.dart';
 import 'habits_provider.dart';
@@ -36,6 +37,10 @@ final queueStateProvider = StateProvider<FlushState>((ref) => FlushState.idle);
 /// is gone from the app; saying so is the least we owe the user.
 final queueCorruptedProvider = StateProvider<bool>((ref) => false);
 
+/// The focus session that was under way when the app was closed. Its timer is in
+/// session_provider.dart; this is only what the file says.
+final keptFocusProvider = StateProvider<KeptFocus?>((ref) => null);
+
 /// Failures dropped to stay under the dead-letter cap. See QueueDoc.droppedDead.
 final droppedDeadProvider = StateProvider<int>((ref) => 0);
 
@@ -56,6 +61,7 @@ final queueFlusherProvider = Provider<QueueFlusher>((ref) {
       ref.read(queueStateProvider.notifier).state = state;
       ref.read(queueCorruptedProvider.notifier).state = recoveredFromCorruption;
       ref.read(droppedDeadProvider.notifier).state = doc.droppedDead;
+      ref.read(keptFocusProvider.notifier).state = doc.focus;
     },
     versionUnder: (Map<String, dynamic> task) =>
         ref.read(tasksControllerProvider.notifier).versionUnder(task),

@@ -55,6 +55,23 @@ void main() {
     expect(doc.idMap, <String, String>{'local_z': 'srv9'});
   });
 
+  test('a focus session it cannot read does not cost the changes', () async {
+    store.setScope('u1');
+    await store.save(QueueDoc(ops: <QueuedOp>[op('op_1')]));
+    final Map<String, dynamic> doc =
+        jsonDecode(await fileFor('u1').readAsString()) as Map<String, dynamic>;
+    for (final Object? focus in <Object?>[
+      7,
+      <String, dynamic>{'session': 7},
+      <String, dynamic>{'session': <String, dynamic>{'type': 'pomodoro'}},
+    ]) {
+      await fileFor('u1').writeAsString(jsonEncode(<String, dynamic>{...doc, 'focus': focus}));
+      final QueueDoc back = await (WriteQueueStore(directory: dir)..setScope('u1')).load();
+      expect(back.ops.single.id, 'op_1');
+      expect(back.focus, isNull);
+    }
+  });
+
   test('one account cannot read another\'s queue', () async {
     store.setScope('u1');
     await store.save(QueueDoc(ops: <QueuedOp>[op('op_1')]));

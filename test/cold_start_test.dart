@@ -12,7 +12,10 @@ import 'package:focusflow_mobile/core/offline/queue_op.dart';
 import 'package:focusflow_mobile/core/offline/write_queue_store.dart';
 import 'package:focusflow_mobile/core/token_storage.dart';
 import 'package:focusflow_mobile/features/auth/login_screen.dart';
+import 'package:focusflow_mobile/features/focus/focus_screen.dart';
 import 'package:focusflow_mobile/features/shell/home_shell.dart';
+import 'package:focusflow_mobile/models/focus_session.dart';
+import 'package:focusflow_mobile/models/kept_focus.dart';
 import 'package:focusflow_mobile/providers/providers.dart';
 import 'package:focusflow_mobile/providers/tasks_provider.dart';
 import 'package:focusflow_mobile/providers/today_provider.dart';
@@ -236,6 +239,30 @@ void main() {
 
     expect(find.text('Offline — 1 change waiting'), findsOneWidget);
     expect(tester.getSize(find.byType(AppBar).first).height, kToolbarHeight);
+  });
+
+  testWidgets('finishes a focus session from the last run, whatever screen is open',
+      (WidgetTester tester) async {
+    final DateTime start = DateTime.now().subtract(const Duration(hours: 1));
+    final _LateKeystore keystore = _LateKeystore(token: 'bearer');
+    await launch(
+      tester,
+      keystore,
+      unsent: QueueDoc(
+        focus: KeptFocus(
+          session: FocusSession(
+              id: 's1', type: 'pomodoro', duration: 25 * 60, status: 'running', startTime: start),
+          endsAt: start.add(const Duration(minutes: 25)),
+        ),
+      ),
+    );
+    keystore.ready.complete();
+    for (int i = 0; i < 4; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    expect(find.byType(FocusScreen), findsNothing);
+    expect(sent.where((String s) => s.endsWith('/sessions/s1/complete')), hasLength(1));
   });
 
   testWidgets('the add buttons say what they add', (WidgetTester tester) async {

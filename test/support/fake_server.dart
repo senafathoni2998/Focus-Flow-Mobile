@@ -294,8 +294,8 @@ class FakeServer {
 }
 
 class _Keystore implements TokenStorage {
-  _Keystore(this._base, String account)
-      : _access = account,
+  _Keystore(this._base, String account, {required bool signedIn})
+      : _access = signedIn ? account : null,
         _user = account;
 
   final String _base;
@@ -321,16 +321,31 @@ class _Keystore implements TokenStorage {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// The file of the queue, and all that was written to it.
+class _QueueFile extends WriteQueueStore {
+  _QueueFile({super.directory});
+
+  final List<QueueDoc> written = <QueueDoc>[];
+
+  @override
+  Future<void> save(QueueDoc doc) {
+    written.add(doc);
+    return super.save(doc);
+  }
+}
+
 /// The app without its screens.
 class App {
   App._(this._container, this._copies, this._queue);
 
   /// Signed in as [account], talking to [server], keeping its files in [disk].
-  /// Opening it again on the same folder is a restart.
+  /// Opening it again on the same folder is a restart. Not [signedIn]: that was the
+  /// last one to be, and the session has expired.
   static Future<App> open(
     FakeServer server,
     Directory disk, {
     String account = 'u1',
+    bool signedIn = true,
     DateTime Function() clock = DateTime.now,
     ProviderListenable<void>? watching,
   }) async {
@@ -338,9 +353,10 @@ class App {
     // with the copies, and nothing it had left behind there would have shown.
     Directory folder(String name) => Directory('${disk.path}/$name')..createSync();
     final ResponseCache copies = ResponseCache(directory: folder('response_cache'));
-    final WriteQueueStore queue = WriteQueueStore(directory: folder('write_queue'));
+    final _QueueFile queue = _QueueFile(directory: folder('write_queue'));
     final ProviderContainer container = ProviderContainer(overrides: <Override>[
-      tokenStorageProvider.overrideWithValue(_Keystore(server.base, account)),
+      tokenStorageProvider
+          .overrideWithValue(_Keystore(server.base, account, signedIn: signedIn)),
       responseCacheProvider.overrideWithValue(copies),
       writeQueueStoreProvider.overrideWithValue(queue),
       clockProvider.overrideWithValue(clock),
@@ -348,14 +364,20 @@ class App {
     final App app = App._(container, copies, queue);
     addTearDown(app.close);
     if (watching != null) app.watch(watching); // from before it knows who is signed in
-    await until(() => app.read(authControllerProvider).isAuthenticated, 'the app to sign in');
+    await until(
+        () => app.read(authControllerProvider).status ==
+            (signedIn ? AuthStatus.authenticated : AuthStatus.unauthenticated),
+        'the app to know who is signed in');
     return app;
   }
 
   final ProviderContainer _container;
   final ResponseCache _copies;
-  final WriteQueueStore _queue;
+  final _QueueFile _queue;
   bool _open = true;
+
+  /// Every state of the queue that went to disk, in order.
+  List<QueueDoc> get written => _queue.written;
 
   T read<T>(ProviderListenable<T> provider) => _container.read(provider);
 

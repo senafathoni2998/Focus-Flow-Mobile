@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_exception.dart';
 import '../core/notifications.dart';
+import '../core/offline/queue_flusher.dart';
 import '../models/user.dart';
 import 'chat_provider.dart';
 import 'dashboard_provider.dart';
@@ -115,12 +116,10 @@ class AuthController extends StateNotifier<AuthState> {
   }
 
   /// Drop what is only on this phone and can't be loaded again: the conversation
-  /// with the assistant, a focus session under way, and reminders that rang. When a
-  /// session merely expired these wait for whoever signs in, and go if that is
-  /// somebody else.
+  /// with the assistant, and notifications. When a session merely expired these wait
+  /// for whoever signs in, and go if that is somebody else.
   Future<void> _forgetOwner() async {
     _ref.invalidate(chatControllerProvider);
-    _ref.invalidate(focusControllerProvider);
     await NotificationService.instance.clear();
   }
 
@@ -133,7 +132,11 @@ class AuthController extends StateNotifier<AuthState> {
     // The write queue is scoped in the SAME place, and from the same stored id,
     // so a queue built on a plane is readable the moment the app reopens — which
     // is the only situation it exists for.
-    unawaited(_ref.read(queueFlusherProvider).setScope(userId));
+    final QueueFlusher queue = _ref.read(queueFlusherProvider);
+    unawaited(queue.setScope(userId));
+    // Another account: a timer of their own. The session under way waits in the file
+    // of its owner until they are back, as it does on the web.
+    if (queue.account == null) _ref.invalidate(focusControllerProvider);
   }
 
   Future<void> login(String email, String password) async =>

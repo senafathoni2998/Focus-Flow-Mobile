@@ -132,6 +132,24 @@ class FocusScreen extends ConsumerWidget {
             ],
           ),
 
+          if (ref.watch(ringsOnTimeProvider).valueOrNull == false) ...[
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'With the screen off, Android can be minutes late to tell you that time is up.',
+                    style: TextStyle(color: scheme.outline),
+                  ),
+                ),
+                TextButton(
+                  onPressed: ctrl.askToRingOnTime,
+                  child: const Text('Allow alarms'),
+                ),
+              ],
+            ),
+          ],
+
           if (s.error != null) ...[
             const SizedBox(height: 16),
             Text(s.error!, style: TextStyle(color: scheme.error)),

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../models/kept_focus.dart';
 import '../api_client.dart';
 import '../api_exception.dart';
 import 'queue_op.dart';
@@ -179,6 +180,15 @@ class QueueFlusher {
   Future<void> advanceSyncCursor(String serverTime) async {
     if (_store.scope == null || serverTime.isEmpty) return;
     await _commit(_doc.copyWith(syncCursor: serverTime));
+  }
+
+  /// Keep the focus session under way next to the queue, or null once it is over.
+  Future<void> keepFocus(KeptFocus? focus) async {
+    while (_reading != null) {
+      await _reading;
+    }
+    if (_store.scope == null || identical(focus, _doc.focus)) return;
+    await _commit(_doc.withFocus(focus));
   }
 
   /// Point at an account and load its queue. Passing null (signed out) leaves

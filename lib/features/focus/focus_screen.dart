@@ -87,6 +87,7 @@ class FocusScreen extends ConsumerWidget {
           if (s.type == 'pomodoro')
             DropdownButtonFormField<String?>(
               initialValue: openTasks.any((t) => t.id == s.taskId) ? s.taskId : null,
+              isExpanded: true, // or a long title pushes the arrow off the screen
               decoration: const InputDecoration(labelText: 'Working on (optional)'),
               items: [
                 const DropdownMenuItem(value: null, child: Text('Nothing in particular')),

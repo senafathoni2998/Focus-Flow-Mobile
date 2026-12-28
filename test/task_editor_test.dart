@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:focusflow_mobile/core/api_exception.dart';
 import 'package:focusflow_mobile/core/offline/queue_flusher.dart';
 import 'package:focusflow_mobile/features/tasks/task_editor_screen.dart';
 import 'package:focusflow_mobile/features/tasks/tasks_screen.dart';
+import 'package:focusflow_mobile/models/goal.dart';
 import 'package:focusflow_mobile/models/task.dart';
 import 'package:focusflow_mobile/models/task_list.dart';
 import 'package:focusflow_mobile/providers/filter_provider.dart';
@@ -82,6 +84,7 @@ void main() {
     WidgetTester tester, {
     Task? task,
     List<TaskList> lists = const <TaskList>[],
+    List<Goal> goals = const <Goal>[],
     Widget? home,
   }) async {
     saved = <Map<String, dynamic>>[];
@@ -101,7 +104,7 @@ void main() {
         subtasksByParentProvider.overrideWithValue(<String, List<Task>>{
           't1': <Task>[Task.fromJson(<String, dynamic>{'id': 's1', 'title': 'Find the keys'})],
         }),
-        allGoalsProvider.overrideWithValue(const []),
+        allGoalsProvider.overrideWithValue(goals),
       ],
       child: MaterialApp(
         home: home ?? Builder(
@@ -134,6 +137,26 @@ void main() {
   }
 
   Finder field(String hint) => find.widgetWithText(TextField, hint);
+
+  testWidgets('the long name of a list or a goal stays on the screen', (WidgetTester tester) async {
+    const String long = 'Everything that has to be done before we can move into the new house';
+    await open(
+      tester,
+      task: Task.fromJson(
+          <String, dynamic>{'id': 't1', 'title': 'Paint', 'listId': 'l1', 'goalId': 'g1'}),
+      lists: <TaskList>[
+        TaskList.fromJson(<String, dynamic>{'id': 'l1', 'name': long}),
+      ],
+      goals: <Goal>[
+        Goal.fromJson(<String, dynamic>{'id': 'g1', 'title': long, 'status': 'active'}),
+      ],
+    );
+
+    expect(tester.takeException(), isNull); // "A RenderFlex overflowed by 376 pixels on the right"
+    for (final Element name in find.textContaining(long).evaluate()) {
+      expect((name.renderObject! as RenderParagraph).didExceedMaxLines, isTrue); // ends in "…"
+    }
+  });
 
   testWidgets('a new task keeps a tag left in the input', (WidgetTester tester) async {
     await open(tester);

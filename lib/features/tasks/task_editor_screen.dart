@@ -341,10 +341,11 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             // `lists` hasn't loaded yet): DropdownButton asserts the value matches
             // exactly one item, so fall back to Inbox (null) when it's absent.
             initialValue: lists.any((l) => l.id == _current(_listId)) ? _current(_listId) : null,
+            isExpanded: true, // or a long name pushes the arrow off the screen
             decoration: const InputDecoration(),
             items: [
               const DropdownMenuItem(value: null, child: Text('Inbox')),
-              ...lists.map((l) => DropdownMenuItem(value: l.id, child: Text(l.name))),
+              ...lists.map((l) => DropdownMenuItem(value: l.id, child: _oneLine(l.name))),
             ],
             onChanged: (v) => setState(() => _listId = v),
           ),
@@ -355,10 +356,11 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             // (e.g. the linked goal was archived), which would trip the dropdown's
             // single-matching-item assertion. Fall back to "None".
             initialValue: goals.any((g) => g.id == goalId) ? goalId : null,
+            isExpanded: true,
             decoration: const InputDecoration(),
             items: [
               const DropdownMenuItem(value: null, child: Text('None')),
-              ...goals.map((g) => DropdownMenuItem(value: g.id, child: Text('${g.icon} ${g.title}'))),
+              ...goals.map((g) => DropdownMenuItem(value: g.id, child: _oneLine('${g.icon} ${g.title}'))),
             ],
             onChanged: (v) => setState(() => _goalId = v),
           ),
@@ -433,6 +435,8 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
       ),
     );
   }
+
+  Widget _oneLine(String name) => Text(name, maxLines: 1, overflow: TextOverflow.ellipsis);
 
   Widget _label(String text) => Padding(
         padding: const EdgeInsets.only(bottom: 8),

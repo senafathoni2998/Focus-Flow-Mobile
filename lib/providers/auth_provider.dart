@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_exception.dart';
 import '../core/notifications.dart';
+import '../core/offline/queue_flusher.dart';
 import '../models/user.dart';
 import 'chat_provider.dart';
 import 'dashboard_provider.dart';
@@ -115,12 +116,10 @@ class AuthController extends StateNotifier<AuthState> {
   }
 
   /// Drop what is only on this phone and can't be loaded again: the conversation
-  /// with the assistant, a focus session under way, and reminders that rang. When a
-  /// session merely expired these wait for whoever signs in, and go if that is
-  /// somebody else.
+  /// with the assistant, and notifications. When a session merely expired these wait
+  /// for whoever signs in, and go if that is somebody else.
   Future<void> _forgetOwner() async {
     _ref.invalidate(chatControllerProvider);
-    _ref.invalidate(focusControllerProvider);
     await NotificationService.instance.clear();
   }
 
@@ -133,7 +132,11 @@ class AuthController extends StateNotifier<AuthState> {
     // The write queue is scoped in the SAME place, and from the same stored id,
     // so a queue built on a plane is readable the moment the app reopens — which
     // is the only situation it exists for.
-    unawaited(_ref.read(queueFlusherProvider).setScope(userId));
+    final QueueFlusher queue = _ref.read(queueFlusherProvider);
+    unawaited(queue.setScope(userId));
+    // Another account: a timer of their own. The session under way waits in the file
+    // of its owner until they are back, as it does on the web.
+    if (queue.account == null) _ref.invalidate(focusControllerProvider);
   }
 
   Future<void> login(String email, String password) async =>
@@ -183,6 +186,23 @@ class AuthController extends StateNotifier<AuthState> {
     // Before the notifications go, so that no reminder rings after them.
     state = const AuthState(status: AuthStatus.unauthenticated);
     await _forgetOwner();
+  }
+
+  /// Point the app at another address, where nobody is signed in yet.
+  ///
+  /// Tokens are stored under a bare key with no origin component, and onRequest
+  /// attaches them unconditionally — so pointing the app at a different host used to
+  /// hand that host the previous server's 30-day access token, and its 90-day refresh
+  /// token on the 401 that followed. Neither is revocable server-side. Signing out on
+  /// an origin change keeps credentials with the server that issued them.
+  ///
+  /// FIRST, not after it. A new address builds the client and the write queue anew at
+  /// once. Until the tokens were gone the new host was asked for the tasks, with them;
+  /// and the new queue had not read what was unsent, and wrote over it.
+  Future<void> useServer(String address) async {
+    if (address != _ref.read(apiBaseProvider)) await logout();
+    await _ref.read(tokenStorageProvider).setBaseUrl(address);
+    _ref.read(apiBaseProvider.notifier).state = address;
   }
 
   /// Delete the account on the server, then leave locally.

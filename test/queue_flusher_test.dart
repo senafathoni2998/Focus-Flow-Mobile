@@ -116,16 +116,6 @@ Future<void> pump() async {
   }
 }
 
-/// Like [pump] but yields REAL time, so the store's disk write can finish.
-///
-/// Needed only where a submit() is deliberately NOT awaited — the queue persists
-/// before it sends, and zero-duration ticks do not let file IO complete.
-Future<void> settle() async {
-  for (int i = 0; i < 20; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 2));
-  }
-}
-
 /// Reads the file at once, and hands it over when the test says so.
 class _SlowStore extends WriteQueueStore {
   _SlowStore({super.directory});
@@ -177,6 +167,18 @@ void main() {
       onDrained: (Set<OpEntity> _) => drained++,
       nowMs: () => now,
     );
+  }
+
+  /// Like [pump] but yields REAL time, and waits for the store's disk writes.
+  ///
+  /// Needed only where a submit() is deliberately NOT awaited — the queue persists
+  /// before it sends, and zero-duration ticks do not let file IO complete. How long a
+  /// write takes is not to be guessed: 40 ms were too short for a busy disk.
+  Future<void> settle() async {
+    for (int i = 0; i < 20; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+      await store.idle;
+    }
   }
 
   setUp(() async {

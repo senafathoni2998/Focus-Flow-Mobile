@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../models/kept_focus.dart';
 import 'queue_op.dart';
 
 /// The queue's durable state: pending ops, the local→server id map, and the
@@ -43,6 +44,7 @@ class QueueDoc {
     this.idMap = const <String, String>{},
     this.droppedDead = 0,
     this.syncCursor,
+    this.focus,
   });
 
   /// Monotonic allocator. Never reused, so FIFO order is stable across restarts.
@@ -69,6 +71,10 @@ class QueueDoc {
   /// one — a safe way to lose it.
   final String? syncCursor;
 
+  /// The focus session under way, or null when there is none. Here for the reasons
+  /// the cursor is. When its owner signs out it waits, as the changes do.
+  final KeptFocus? focus;
+
   bool get isEmpty => ops.isEmpty && dead.isEmpty;
 
   QueueDoc copyWith({
@@ -86,8 +92,20 @@ class QueueDoc {
       idMap: idMap ?? this.idMap,
       droppedDead: droppedDead ?? this.droppedDead,
       syncCursor: syncCursor ?? this.syncCursor,
+      focus: focus,
     );
   }
+
+  /// Apart from [copyWith], where null means "as it was" and could not end one.
+  QueueDoc withFocus(KeptFocus? focus) => QueueDoc(
+        seq: seq,
+        ops: ops,
+        dead: dead,
+        idMap: idMap,
+        droppedDead: droppedDead,
+        syncCursor: syncCursor,
+        focus: focus,
+      );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'version': kQueueFormatVersion,
@@ -98,6 +116,7 @@ class QueueDoc {
         // Absent in a v1/v2 file, which reads back as 0 — no version bump.
         if (droppedDead > 0) 'droppedDead': droppedDead,
         if (syncCursor != null) 'syncCursor': syncCursor,
+        if (focus != null) 'focus': focus!.toJson(),
       };
 
   /// Tolerant by design: a row it cannot read is dropped, never thrown. One bad
@@ -132,6 +151,7 @@ class QueueDoc {
       idMap: idMap,
       droppedDead: j['droppedDead'] is int ? j['droppedDead'] as int : 0,
       syncCursor: j['syncCursor'] is String ? j['syncCursor'] as String : null,
+      focus: KeptFocus.fromJson(j['focus']),
     );
   }
 }

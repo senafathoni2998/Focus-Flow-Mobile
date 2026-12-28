@@ -19,8 +19,9 @@ to that server and nowhere else.
   sessions, reminders and saved views. Stored on your server; a copy is cached on
   the device so the app opens without a network, and edits made offline are kept
   on the device until they can be sent.
-- **Notifications:** with your permission, the app shows reminders as system
-  notifications. This is local to the device; no third-party push service is used.
+- **Notifications:** with your permission, the app shows reminders and the end of
+  a focus session as system notifications. This is local to the device; no
+  third-party push service is used.
 
 ## What the app does not do
 

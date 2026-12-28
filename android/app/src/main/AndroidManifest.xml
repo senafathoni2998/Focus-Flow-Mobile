@@ -8,6 +8,12 @@
          prompt never appears unless the permission is declared here, so due
          reminders would stay silent with no visible cause. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- To say that a focus session is over when it is, with the screen off as
+         well. Without it Android may take 19 minutes more over a session of 25.
+         From Android 14 the user has to allow it, which the focus screen asks for.
+         Not USE_EXACT_ALARM: nobody is asked for that one, but Google Play keeps it
+         for clocks and calendars, and turns other apps down over it. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
 
     <application
         android:label="FocusFlow"
@@ -85,6 +91,11 @@
                 android:resource="@xml/focusflow_widget_info"/>
         </receiver>
 
+        <!-- Shows the notification at the end of a focus session, when Android
+             says that it is time. The app need not be running. -->
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
+            android:exported="false"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

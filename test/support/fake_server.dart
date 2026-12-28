@@ -294,16 +294,21 @@ class FakeServer {
 }
 
 class _Keystore implements TokenStorage {
-  _Keystore(this._base, String account)
-      : _access = account,
+  _Keystore(this._base, String account, {required bool signedIn})
+      : _access = signedIn ? account : null,
         _user = account;
 
-  final String _base;
+  String _base;
   String? _access;
   String? _user;
 
+  /// What clearing the tokens waits for, when set.
+  Completer<void>? slow;
+
   @override
   Future<String?> getBaseUrl() async => _base;
+  @override
+  Future<void> setBaseUrl(String url) async => _base = url;
   @override
   Future<String?> getAccessToken() async => _access;
   @override
@@ -316,43 +321,76 @@ class _Keystore implements TokenStorage {
   Future<void> saveTokens({required String access, required String refresh}) async =>
       _access = access;
   @override
-  Future<void> clearTokens() async => _access = null;
+  Future<void> clearTokens() async {
+    await slow?.future;
+    _access = null;
+  }
+
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// The file of the queue, and all that was written to it.
+class _QueueFile extends WriteQueueStore {
+  _QueueFile({super.directory});
+
+  final List<QueueDoc> written = <QueueDoc>[];
+
+  @override
+  Future<void> save(QueueDoc doc) {
+    written.add(doc);
+    return super.save(doc);
+  }
+}
+
 /// The app without its screens.
 class App {
-  App._(this._container, this._copies, this._queue);
+  App._(this._container, this._copies, this._queue, this._keystore);
 
   /// Signed in as [account], talking to [server], keeping its files in [disk].
-  /// Opening it again on the same folder is a restart.
+  /// Opening it again on the same folder is a restart. Not [signedIn]: that was the
+  /// last one to be, and the session has expired.
   static Future<App> open(
     FakeServer server,
     Directory disk, {
     String account = 'u1',
+    bool signedIn = true,
     DateTime Function() clock = DateTime.now,
     ProviderListenable<void>? watching,
   }) async {
-    final ResponseCache copies = ResponseCache(directory: disk);
-    final WriteQueueStore queue = WriteQueueStore(directory: disk);
+    // Apart, as on a phone. In one folder, signing out deleted the queue together
+    // with the copies, and nothing it had left behind there would have shown.
+    Directory folder(String name) => Directory('${disk.path}/$name')..createSync();
+    final ResponseCache copies = ResponseCache(directory: folder('response_cache'));
+    final _QueueFile queue = _QueueFile(directory: folder('write_queue'));
+    final _Keystore keystore = _Keystore(server.base, account, signedIn: signedIn);
     final ProviderContainer container = ProviderContainer(overrides: <Override>[
-      tokenStorageProvider.overrideWithValue(_Keystore(server.base, account)),
+      tokenStorageProvider.overrideWithValue(keystore),
       responseCacheProvider.overrideWithValue(copies),
       writeQueueStoreProvider.overrideWithValue(queue),
       clockProvider.overrideWithValue(clock),
     ]);
-    final App app = App._(container, copies, queue);
+    final App app = App._(container, copies, queue, keystore);
     addTearDown(app.close);
     if (watching != null) app.watch(watching); // from before it knows who is signed in
-    await until(() => app.read(authControllerProvider).isAuthenticated, 'the app to sign in');
+    await until(
+        () => app.read(authControllerProvider).status ==
+            (signedIn ? AuthStatus.authenticated : AuthStatus.unauthenticated),
+        'the app to know who is signed in');
     return app;
   }
 
   final ProviderContainer _container;
   final ResponseCache _copies;
-  final WriteQueueStore _queue;
+  final _QueueFile _queue;
+  final _Keystore _keystore;
   bool _open = true;
+
+  /// Have the keystore take until [done] to forget who is signed in.
+  void slowToSignOut(Completer<void> done) => _keystore.slow = done;
+
+  /// Every state of the queue that went to disk, in order.
+  List<QueueDoc> get written => _queue.written;
 
   T read<T>(ProviderListenable<T> provider) => _container.read(provider);
 

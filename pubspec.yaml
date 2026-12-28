@@ -21,6 +21,8 @@ dependencies:
   # Device notifications for due reminders (foreground poller — see
   # NotificationService). Background/closed-app delivery would need FCM.
   flutter_local_notifications: ^17.2.3
+  # Only for the type in which that one takes a moment.
+  timezone: ^0.9.4
   # Somewhere to persist the offline response cache. Already present
   # transitively; declared because we now depend on it directly.
   path_provider: ^2.1.4

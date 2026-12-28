@@ -6,6 +6,7 @@ import 'features/auth/login_screen.dart';
 import 'features/shell/home_shell.dart';
 import 'providers/auth_provider.dart';
 import 'providers/reminder_poller.dart';
+import 'providers/session_provider.dart';
 import 'providers/share_provider.dart';
 import 'providers/widget_provider.dart';
 import 'providers/write_queue_provider.dart';
@@ -44,6 +45,8 @@ class AuthGate extends ConsumerWidget {
     // Built here so it exists before any screen can enqueue a write, and so a
     // queue left over from a previous session starts draining at launch.
     ref.watch(queueFlusherProvider);
+    // A focus session goes on, and ends, without its screen being open.
+    ref.watch(focusControllerProvider.notifier);
 
     final status = ref.watch(authControllerProvider).status;
     switch (status) {

@@ -87,6 +87,7 @@ class FocusScreen extends ConsumerWidget {
           if (s.type == 'pomodoro')
             DropdownButtonFormField<String?>(
               initialValue: openTasks.any((t) => t.id == s.taskId) ? s.taskId : null,
+              isExpanded: true, // or a long title pushes the arrow off the screen
               decoration: const InputDecoration(labelText: 'Working on (optional)'),
               items: [
                 const DropdownMenuItem(value: null, child: Text('Nothing in particular')),
@@ -130,6 +131,24 @@ class FocusScreen extends ConsumerWidget {
               ],
             ],
           ),
+
+          if (ref.watch(ringsOnTimeProvider).valueOrNull == false) ...[
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'With the screen off, Android can be minutes late to tell you that time is up.',
+                    style: TextStyle(color: scheme.outline),
+                  ),
+                ),
+                TextButton(
+                  onPressed: ctrl.askToRingOnTime,
+                  child: const Text('Allow alarms'),
+                ),
+              ],
+            ),
+          ],
 
           if (s.error != null) ...[
             const SizedBox(height: 16),

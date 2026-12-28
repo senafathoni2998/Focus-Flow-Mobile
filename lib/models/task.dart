@@ -1,5 +1,9 @@
+import 'dart:math';
+
+import '../core/constants.dart';
 import '../core/date_format.dart';
 import '../core/json.dart';
+import '../core/recurrence.dart';
 
 class Tag {
   Tag({required this.id, required this.name, this.color});
@@ -18,17 +22,64 @@ class Tag {
 }
 
 class RecurrenceSummary {
-  RecurrenceSummary({required this.freq, this.interval});
+  RecurrenceSummary({
+    required this.freq,
+    this.interval,
+    this.byWeekday = const <int>[],
+    this.anchorMode,
+    this.until,
+    this.anchorDate,
+    this.count,
+    this.completedCount = 0,
+  });
   final String freq;
   final int? interval;
+  final List<int> byWeekday;
+  final String? anchorMode;
+
+  /// The last day and the first one, as yyyy-MM-dd.
+  final String? until;
+  final String? anchorDate;
+
+  /// How many there are in all, and how many are done.
+  final int? count;
+  final int completedCount;
 
   factory RecurrenceSummary.fromJson(Map<String, dynamic> j) => RecurrenceSummary(
         freq: asString(j['freq']),
         interval: j['interval'] == null ? null : asInt(j['interval']),
+        byWeekday: asIntList(j['byWeekday']),
+        anchorMode: asStringOrNull(j['anchorMode']),
+        until: asStringOrNull(j['until']),
+        anchorDate: asStringOrNull(j['anchorDate']),
+        count: j['count'] == null ? null : asInt(j['count']),
+        completedCount: asInt(j['completedCount']),
       );
 
-  Map<String, dynamic> toJson() =>
-      <String, dynamic>{'freq': freq, 'interval': interval};
+  String get label => repeatLabel(freq, interval ?? 1, byWeekday);
+
+  /// What of it somebody can set, or null for a rule that is not understood.
+  Repeat? get repeat => !kRecurrenceFreqs.contains(freq)
+      ? null
+      : Repeat(
+          freq,
+          interval: interval ?? 1,
+          byWeekday: byWeekday,
+          anchorMode: anchorMode == 'completion' ? 'completion' : 'due',
+          until: until,
+          times: count == null ? null : max(1, count! - completedCount),
+        );
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'freq': freq,
+        'interval': interval,
+        'byWeekday': byWeekday,
+        'anchorMode': anchorMode,
+        'until': until,
+        'anchorDate': anchorDate,
+        'count': count,
+        'completedCount': completedCount,
+      };
 }
 
 class ReminderSummary {

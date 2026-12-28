@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/api_client.dart';
 import '../core/api_exception.dart';
 import '../core/json.dart';
 import '../data/auth_repository.dart';
@@ -227,7 +228,7 @@ class AuthController extends StateNotifier<AuthState> {
   }
 
   /// Needs a connection, and throws without one.
-  Future<void> saveFocusSettings(Map<String, dynamic> body) async {
+  Future<void> saveProfile(Map<String, dynamic> body) async {
     final AuthState asked = state;
     final AuthRepository repo = _ref.read(authRepositoryProvider);
     final Map<String, dynamic> me = await repo.updateMe(body);
@@ -235,6 +236,27 @@ class AuthController extends StateNotifier<AuthState> {
     if (!mounted || !state.isAuthenticated || state.user?.id != asked.user?.id) return;
     state = AuthState(status: AuthStatus.authenticated, user: User.fromJson(asMap(me['user'])));
     await repo.keepCopy(me);
+  }
+
+  /// Needs a connection, and throws without one. See [AuthRepository.changePassword].
+  Future<void> changePassword(String password, String? newPassword) async {
+    final ApiClient api = _ref.read(apiClientProvider);
+    final AuthRepository repo = _ref.read(authRepositoryProvider);
+    final QueueFlusher queue = _ref.read(queueFlusherProvider);
+    final String? account = queue.account;
+    // Or a change on its way goes out with a token that no longer counts.
+    queue.pauseForAuth();
+    try {
+      await api.replacingTokens(() async {
+        final AuthSession session = await repo.changePassword(password, newPassword);
+        if (queue.account != account) return; // signed out meanwhile
+        await _ref.read(tokenStorageProvider).saveTokens(
+            access: session.tokens.accessToken, refresh: session.tokens.refreshToken);
+      });
+    } finally {
+      // Goes on with what has been waiting.
+      if (account != null && queue.account == account) unawaited(queue.setScope(account));
+    }
   }
 
   /// Invoked by the API client when a token refresh fails mid-session.

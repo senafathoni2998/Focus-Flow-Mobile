@@ -60,7 +60,7 @@ class MatrixView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final tasks = ref.watch(visibleTasksProvider);
+    final (shown: List<Task> tasks, :int later) = ref.watch(listedTasksProvider);
     final groups = groupByQuadrant(tasks, ref.watch(todayProvider));
 
     return ListView(
@@ -75,6 +75,7 @@ class MatrixView extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
         ],
+        if (later > 0) LaterLine(later),
       ],
     );
   }

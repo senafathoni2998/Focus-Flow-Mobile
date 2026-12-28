@@ -36,6 +36,17 @@ class AuthRepository {
   /// Replace what [me] falls back to when there is no signal.
   Future<void> keepCopy(Map<String, dynamic> me) => _api.saveCopy('/auth/me', me);
 
+  /// POST /auth/password: signs out every other device, and with [newPassword]
+  /// changes the password. The answer has the tokens that count from now on.
+  Future<AuthSession> changePassword(String password, String? newPassword) async {
+    final data = await _api.postJson(
+      '/auth/password',
+      body: {'password': password, if (newPassword != null) 'newPassword': newPassword},
+      password: true,
+    );
+    return AuthSession.fromJson(asMap(data));
+  }
+
   /// DELETE /auth/me — the account and everything it owns.
   ///
   /// The password is sent again on purpose: a bearer token alone, on a phone

@@ -216,6 +216,34 @@ void main() {
     expect(find.text('All details'), findsNothing);
   });
 
+  testWidgets('a rule with more to it goes whole, and is called what the web calls it',
+      (WidgetTester tester) async {
+    await open(tester);
+    await tester.enterText(field(), 'Buang sampah setiap Selasa dan Jumat');
+    await tester.pump();
+    expect(find.widgetWithText(Chip, 'Tue, Fri'), findsOneWidget);
+    await add(tester, 'Buang sampah setiap Selasa dan Jumat');
+    await add(tester, 'Change the filter every 3 months');
+    expect(tasks.made.map((Map<String, dynamic> t) => t['recurrence']), <Object>[
+      <String, dynamic>{
+        'freq': 'weekly',
+        'interval': 1,
+        'byWeekday': <int>[2, 5],
+        'anchorMode': 'due',
+        'until': null,
+        'times': null,
+      },
+      <String, dynamic>{
+        'freq': 'monthly',
+        'interval': 3,
+        'byWeekday': <int>[],
+        'anchorMode': 'due',
+        'until': null,
+        'times': null,
+      },
+    ]);
+  });
+
   testWidgets('it fits a small phone with large text and the keyboard up', (WidgetTester tester) async {
     await open(tester);
     tester.view

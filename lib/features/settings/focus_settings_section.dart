@@ -77,7 +77,7 @@ class _FocusSettingsSectionState extends ConsumerState<FocusSettingsSection>
     });
     String said = 'Saved';
     try {
-      await ref.read(authControllerProvider.notifier).saveFocusSettings(<String, dynamic>{
+      await ref.read(authControllerProvider.notifier).saveProfile(<String, dynamic>{
         for (final (String key, _, _) in _fields) key: int.tryParse(_typed[key]!.text.trim()),
       });
     } on ApiException catch (e) {

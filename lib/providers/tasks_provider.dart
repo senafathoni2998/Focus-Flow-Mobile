@@ -246,6 +246,11 @@ class TasksController extends ServerListController<Task> {
         OpKind.completeTask,
         id,
         assigns: before,
+        // The day it is shown on, so that one that was finished elsewhere since is
+        // not finished once more, for a day that nobody has seen.
+        body: repeats && task!.dueDate != null
+            ? <String, dynamic>{'on': _day(task.dueDate)}
+            : null,
         // MANDATORY. For a recurring task the server rolls the row forward AND
         // increments completedCount, so a bare retry would skip an occurrence the
         // user never did.

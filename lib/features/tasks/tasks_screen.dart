@@ -187,7 +187,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           onRetry: () => ref.read(tasksControllerProvider.notifier).load(),
         ),
         data: (_) {
-          final visible = ref.watch(visibleTasksProvider);
+          final (shown: List<Task> visible, :int later) = ref.watch(listedTasksProvider);
           if (_view != TaskView.list) {
             return RefreshIndicator(
               onRefresh: () => ref.read(tasksControllerProvider.notifier).refresh(),
@@ -198,7 +198,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           }
           return RefreshIndicator(
             onRefresh: () => ref.read(tasksControllerProvider.notifier).refresh(),
-            child: visible.isEmpty
+            child: visible.isEmpty && later == 0
                 ? ListView(
                     children: const [
                       SizedBox(height: 120),
@@ -211,9 +211,10 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                   )
                 : ListView.separated(
                     padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
-                    itemCount: visible.length,
+                    itemCount: visible.length + (later > 0 ? 1 : 0),
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (_, i) {
+                      if (i == visible.length) return LaterLine(later);
                       final t = visible[i];
                       final subs = subtasksByParent[t.id] ?? const [];
                       final done = subs.where((s) => s.isCompleted).length;

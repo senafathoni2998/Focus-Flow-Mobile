@@ -118,7 +118,7 @@ class TaskCard extends StatelessWidget {
                           if (task.isRecurring)
                             _MetaChip(
                                 icon: Icons.repeat,
-                                label: kRecurrenceLabels[task.recurrence!.freq] ?? 'Repeats',
+                                label: task.recurrence!.label,
                                 color: scheme.onSurfaceVariant),
                           if (task.reminders.isNotEmpty)
                             _MetaChip(

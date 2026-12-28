@@ -579,6 +579,8 @@ Resolution resolve(QueuedOp op, Map<String, String> idMap) {
       }
     case OpKind.restoreTask:
       body = null;
+    case OpKind.completeTask:
+      body = null; // what it says goes in the address
     default:
       break;
   }
@@ -586,7 +588,9 @@ Resolution resolve(QueuedOp op, Map<String, String> idMap) {
   final String path = switch (op.kind) {
     OpKind.createTask => '/tasks',
     OpKind.updateTask || OpKind.deleteTask => '/tasks/$target',
-    OpKind.completeTask => '/tasks/$target/complete',
+    OpKind.completeTask => op.body?['on'] == null
+      ? '/tasks/$target/complete'
+      : '/tasks/$target/complete?on=${op.body!['on']}',
     OpKind.createList => '/lists',
     OpKind.deleteList => '/lists/$target',
     OpKind.createSession => '/sessions',

@@ -26,6 +26,8 @@ void main() {
           'time': read.time,
           'minutes': read.minutes,
           'repeat': read.repeat,
+          'interval': read.interval,
+          'byWeekday': read.byWeekday,
           'list': read.list,
         }, <String, Object?>{
           'title': given['title'],
@@ -35,6 +37,8 @@ void main() {
           'time': given['time'],
           'minutes': given['minutes'],
           'repeat': given['repeat'],
+          'interval': given['interval'],
+          'byWeekday': given['byWeekday'],
           'list': given['list'],
         });
         if (given['date'] == null) expect(hasDateHint(read.title), given['ask'] ?? false);

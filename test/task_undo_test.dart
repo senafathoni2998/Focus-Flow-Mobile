@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:focusflow_mobile/core/api_exception.dart';
 import 'package:focusflow_mobile/core/offline/queue_op.dart';
 import 'package:focusflow_mobile/models/task.dart';
 import 'package:focusflow_mobile/providers/filter_provider.dart';
@@ -112,7 +113,7 @@ void main() {
       await first.done;
       await second.done;
       await until(() => unsent(app).isEmpty, 'the queue to drain');
-      expect(wrote(), <String>['POST /tasks/t1/complete', 'POST /tasks/r1/complete']);
+      expect(wrote(), <String>['POST /tasks/t1/complete', 'POST /tasks/r1/complete?on=2026-12-28']);
     });
   });
 
@@ -127,7 +128,7 @@ void main() {
       await change.undo();
       await until(() => onServer('r1')!['dueDate'] == '2026-12-28', 'the undo');
       await until(() => due(app, 'r1') == '2026-12-28', 'its answer');
-      expect(wrote(), <String>['POST /tasks/r1/complete', 'POST /tasks/r1/complete/undo']);
+      expect(wrote(), <String>['POST /tasks/r1/complete?on=2026-12-28', 'POST /tasks/r1/complete/undo']);
     });
 
     test('can be taken back before the server has answered', () async {
@@ -139,7 +140,7 @@ void main() {
       expect(shown(app, 'r1')!.status, 'todo');
       answer();
       await until(() => unsent(app).isEmpty && onServer('r1')!['dueDate'] == '2026-12-28', 'both');
-      expect(wrote(), <String>['POST /tasks/r1/complete', 'POST /tasks/r1/complete/undo']);
+      expect(wrote(), <String>['POST /tasks/r1/complete?on=2026-12-28', 'POST /tasks/r1/complete/undo']);
     });
 
     test('rolls on once when the answer is lost and the app restarts', () async {
@@ -188,7 +189,7 @@ void main() {
       await change.undo();
       answer();
       await until(() => unsent(app).isEmpty && onServer('r1')!['status'] == 'todo', 'both');
-      expect(wrote(), <String>['POST /tasks/r1/complete', 'PATCH /tasks/r1']);
+      expect(wrote(), <String>['POST /tasks/r1/complete?on=2026-12-28', 'PATCH /tasks/r1']);
     });
 
     test('on an older server has no undo, and no error', () async {
@@ -199,7 +200,7 @@ void main() {
       await change.undo();
       expect(unsent(app), isEmpty);
       expect(app.read(deadOpsProvider), isEmpty);
-      expect(wrote(), <String>['POST /tasks/r1/complete']);
+      expect(wrote(), <String>['POST /tasks/r1/complete?on=2026-12-28']);
     });
 
     test('an older server answering after the undo was pressed drops it quietly', () async {
@@ -213,7 +214,7 @@ void main() {
       await change.done;
       await until(() => unsent(app).isEmpty, 'the queue to drain');
       expect(app.read(deadOpsProvider), isEmpty);
-      expect(wrote(), <String>['POST /tasks/r1/complete']);
+      expect(wrote(), <String>['POST /tasks/r1/complete?on=2026-12-28']);
     });
 
     test('an undo whose answer is lost is not reported as refused', () async {
@@ -249,7 +250,7 @@ void main() {
           server.reachable = true;
           app.read(queueFlusherProvider).flush(force: true).ignore();
         }
-        await until(() => wrote().any((String a) => a.endsWith('complete')), 'the request');
+        await until(() => wrote().any((String a) => a.contains('/complete')), 'the request');
         await change.undo();
         answer();
         await done;
@@ -258,6 +259,73 @@ void main() {
             behind ? <OpKind>[OpKind.completeTask] : isEmpty);
       });
     }
+  });
+
+  group('a repeating task that has gone on elsewhere', () {
+    Row gone() => <String, dynamic>{'id': 'r1', 'dueDate': '2027-01-04'};
+
+    test('is not finished again, and the server says why', () async {
+      final App app = await open();
+      server.put('tasks', gone()); // finished on the web
+      final TaskChange change = tasks(app).finish('r1');
+      await expectLater(
+        change.done,
+        throwsA(isA<ApiException>().having((ApiException e) => e.message, 'message',
+            'This was finished already. It is on Mon, Jan 4 now.')),
+      );
+      await until(() => due(app, 'r1') == '2027-01-04', 'the pull');
+      expect(unsent(app), isEmpty);
+      expect(app.read(deadOpsProvider), isEmpty);
+      await change.undo();
+      expect(wrote(), <String>['POST /tasks/r1/complete?on=2026-12-28']);
+    });
+
+    test('is done, and nothing to report, when it was sent from the queue', () async {
+      final App app = await open();
+      await cutOff(app);
+      final TaskChange change = tasks(app).finish('r1');
+      await change.done;
+      server.put('tasks', gone());
+      await reconnect(app);
+      expect(app.read(deadOpsProvider), isEmpty);
+      expect(onServer('r1')!['dueDate'], '2027-01-04');
+      await until(() => due(app, 'r1') == '2027-01-04', 'the pull');
+      await change.undo();
+      expect(wrote(), <String>['POST /tasks', 'POST /tasks/r1/complete?on=2026-12-28']);
+    });
+
+    test('takes an undo that was waiting with it', () async {
+      final App app = await open();
+      await cutOff(app);
+      server.put('tasks', gone());
+      final TaskChange change = tasks(app).finish('r1');
+      await change.done;
+      server.reachable = true;
+      final void Function() answer = server.hold('/tasks/r1/complete');
+      app.read(queueFlusherProvider).flush(force: true).ignore();
+      await until(() => wrote().any((String a) => a.contains('/complete')), 'the request');
+      await change.undo();
+      answer();
+      await until(() => unsent(app).isEmpty, 'the queue to drain');
+      expect(app.read(deadOpsProvider), isEmpty);
+      expect(wrote(), hasLength(2));
+    });
+
+    test('is told apart by the day it was shown on, also after a move', () async {
+      final App app = await open();
+      server.reachable = false;
+      await tasks(app).move('r1', DateTime(2026, 12, 31)).done;
+      await tasks(app).finish('r1').done;
+      await reconnect(app);
+      expect(app.read(deadOpsProvider), isEmpty);
+      expect(wrote(), <String>['POST /tasks/move', 'POST /tasks/r1/complete?on=2026-12-31']);
+    });
+
+    test('an ordinary task names no day', () async {
+      final App app = await open();
+      await tasks(app).finish('t1').done;
+      expect(wrote(), <String>['POST /tasks/t1/complete']);
+    });
   });
 
   group('deleting', () {

@@ -20,7 +20,7 @@ class _Auth extends StateNotifier<AuthState> implements AuthController {
   ApiException? fails;
 
   @override
-  Future<void> saveFocusSettings(Map<String, dynamic> body) async {
+  Future<void> saveProfile(Map<String, dynamic> body) async {
     if (fails != null) throw fails!;
     saved.add(body);
   }

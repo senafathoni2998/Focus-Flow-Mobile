@@ -7,9 +7,25 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/date_format.dart';
 import '../../core/offline/task_overlay.dart' show PendingState;
 import '../../models/task.dart';
+import '../../providers/filter_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/today_provider.dart';
 import 'task_card.dart';
+
+/// At the end of a list: how many are left out because they cannot start yet.
+class LaterLine extends ConsumerWidget {
+  const LaterLine(this.count, {super.key});
+  final int count;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final bool shown = ref.watch(showLaterProvider);
+    return TextButton(
+      onPressed: () => ref.read(showLaterProvider.notifier).state = !shown,
+      child: Text("${shown ? 'Hide' : 'Show'} $count that can't start yet"),
+    );
+  }
+}
 
 /// Counts the snack bars, so that a late answer about one task does not take the
 /// place of what is said about the next.

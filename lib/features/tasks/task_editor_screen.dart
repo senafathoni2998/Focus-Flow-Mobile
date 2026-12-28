@@ -5,15 +5,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants.dart';
 import '../../core/date_format.dart';
+import '../../core/recurrence.dart';
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/lists_provider.dart';
 import '../../providers/tags_provider.dart';
+import '../../providers/today_provider.dart';
 import '../../core/offline/queue_flusher.dart';
 import '../../core/offline/queue_op.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
+import 'repeat_fields.dart';
 import 'task_actions.dart';
 
 /// Create or edit a task. Passing [task] switches to edit mode (adds the subtasks
@@ -49,7 +52,11 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   DateTime? _dueDate;
   String? _listId; // null = Inbox
   String? _goalId;
-  String? _recurrence; // null = none
+  Repeat? _repeat; // null = none
+  /// As the task had it, to send the rule only when it was changed.
+  Repeat? _repeatWas;
+  bool _repeatWrong = false;
+  DateTime? _startDate;
   final List<String> _tags = [];
   final List<DateTime> _reminders = [];
   bool _saving = false;
@@ -68,7 +75,9 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     _dueDate = t?.dueDate ?? Dates.parse(preset['dueDate']);
     _listId = t?.listId ?? preset['listId'] as String?;
     _goalId = t?.goalId;
-    _recurrence = t?.recurrence?.freq ?? preset['recurrence'] as String?;
+    _repeatWas = t?.recurrence?.repeat;
+    _repeat = _repeatWas ?? Repeat.of(preset['recurrence']);
+    _startDate = t?.startDate;
     _tags.addAll(t?.tags.map((e) => e.name) ?? (preset['tags'] as List<String>? ?? const []));
     _reminders.addAll(t?.reminders.map((e) => e.triggerAt) ??
         (preset['reminders'] as List<String>? ?? const []).map((e) => Dates.parse(e)!));
@@ -94,7 +103,37 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
       firstDate: DateTime(now.year - 2),
       lastDate: DateTime(now.year + 5),
     );
-    if (picked != null) setState(() => _dueDate = DateTime(picked.year, picked.month, picked.day));
+    if (picked != null) setState(() => _setDue(DateTime(picked.year, picked.month, picked.day)));
+  }
+
+  /// A task that repeats on certain days is due on one of them, and no task starts
+  /// after it is due.
+  void _setDue(DateTime? day) {
+    _dueDate = day == null ? null : firstDayOf(_repeat?.byWeekday ?? const <int>[], day);
+    final DateTime? due = _dueDate;
+    if (due != null && (_startDate?.isAfter(due) ?? false)) _startDate = due;
+  }
+
+  /// What repeats has a date.
+  void _setRepeat(Repeat? repeat) => setState(() {
+        _repeat = repeat;
+        if (repeat != null) _setDue(_dueDate ?? ref.read(todayProvider));
+      });
+
+  Future<void> _pickStartDate() async {
+    final DateTime today = ref.read(todayProvider);
+    final DateTime last = _dueDate ?? DateTime(today.year + 5);
+    final DateTime first = DateTime(today.year - 2);
+    final DateTime at = _startDate ?? today;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: at.isAfter(last) ? last : (at.isBefore(first) ? first : at),
+      firstDate: first,
+      lastDate: last,
+    );
+    if (picked != null) {
+      setState(() => _startDate = DateTime(picked.year, picked.month, picked.day));
+    }
   }
 
   Future<void> _addReminder() async {
@@ -196,6 +235,10 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     // A tag typed but not confirmed with the plus button is still on the screen,
     // so it is part of what is being saved.
     if (!_addTag(_tagInput.text)) return;
+    if (_repeatWrong) {
+      showError(context, 'Check the numbers under Repeat.');
+      return;
+    }
     final String? listId = _listFor(_listId);
     final String? goalId = _current(_goalId);
     setState(() => _saving = true);
@@ -218,7 +261,9 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           'goalId': goalId,
           'tags': _tags,
           'reminders': _reminders.map(Dates.utcIso).toList(),
-          'recurrence': _recurrence,
+          if (_startDate != widget.task!.startDate)
+            'startDate': _startDate != null ? Dates.ymd(_startDate!) : '',
+          if (_repeat != _repeatWas) 'recurrence': wireRepeat(_repeat, _repeatWas),
         }, basedOn: widget.task!.updatedAt);
       } else {
         outcome = await ctrl.create({
@@ -230,7 +275,8 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           if (goalId != null) 'goalId': goalId,
           if (_tags.isNotEmpty) 'tags': _tags,
           if (_reminders.isNotEmpty) 'reminders': _reminders.map(Dates.utcIso).toList(),
-          if (_recurrence != null) 'recurrence': _recurrence,
+          if (_startDate != null) 'startDate': Dates.ymd(_startDate!),
+          if (_repeat != null) 'recurrence': wireRepeat(_repeat, null),
           // Has no field here.
           if (widget.preset?['timeEstimateMin'] != null)
             'timeEstimateMin': widget.preset!['timeEstimateMin'],
@@ -319,7 +365,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
                   label: Text(_dueDate != null ? Dates.dayLabel(_dueDate!) : 'No date'),
                 ),
               ),
-              if (_dueDate != null)
+              if (_dueDate != null && _repeat == null)
                 IconButton(
                   onPressed: () => setState(() => _dueDate = null),
                   icon: const Icon(Icons.clear),
@@ -327,15 +373,31 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             ],
           ),
           const SizedBox(height: 20),
-          _label('Repeat'),
-          DropdownButtonFormField<String?>(
-            initialValue: _recurrence,
-            decoration: const InputDecoration(),
-            items: [
-              const DropdownMenuItem(value: null, child: Text('Does not repeat')),
-              ...kRecurrenceFreqs.map((f) => DropdownMenuItem(value: f, child: Text(kRecurrenceLabels[f]!))),
+          _label('Not before'),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _pickStartDate,
+                  icon: const Icon(Icons.hourglass_empty),
+                  label: Text(_startDate != null ? Dates.dayLabel(_startDate!) : 'Any day'),
+                ),
+              ),
+              if (_startDate != null)
+                IconButton(
+                  tooltip: 'Clear not before',
+                  onPressed: () => setState(() => _startDate = null),
+                  icon: const Icon(Icons.clear),
+                ),
             ],
-            onChanged: (v) => setState(() => _recurrence = v),
+          ),
+          const SizedBox(height: 20),
+          _label('Repeat'),
+          RepeatFields(
+            value: _repeat,
+            day: _dueDate ?? ref.watch(todayProvider),
+            onChanged: _setRepeat,
+            onWrong: (bool wrong) => _repeatWrong = wrong,
           ),
           const SizedBox(height: 20),
           _label('List'),

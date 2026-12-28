@@ -183,6 +183,19 @@ final visibleTasksProvider = Provider<List<Task>>((ref) {
   return list;
 });
 
+/// Whether what cannot start yet is shown along with the rest.
+final showLaterProvider = StateProvider<bool>((ref) => false);
+
+/// What the list and the matrix show of [visibleTasksProvider], and how many of
+/// those cannot start yet. The calendar shows each on its date.
+final listedTasksProvider = Provider<({List<Task> shown, int later})>((ref) {
+  final List<Task> visible = ref.watch(visibleTasksProvider);
+  final DateTime today = ref.watch(todayProvider);
+  final List<Task> now = visible.where((Task t) => !startsLater(t, today)).toList();
+  final bool all = ref.watch(showLaterProvider);
+  return (shown: all ? visible : now, later: visible.length - now.length);
+});
+
 /// Subtasks grouped by their parent id (for progress badges + the editor).
 final subtasksByParentProvider = Provider<Map<String, List<Task>>>((ref) {
   final all = ref.watch(allTasksProvider);

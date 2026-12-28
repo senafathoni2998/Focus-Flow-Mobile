@@ -121,7 +121,7 @@ void main() {
   test('a session under way keeps its length, also across a restart', () async {
     final App first = await open();
     await focus(first).start();
-    await first.read(authControllerProvider.notifier).saveFocusSettings(<String, dynamic>{'focusMin': 15});
+    await first.read(authControllerProvider.notifier).saveProfile(<String, dynamic>{'focusMin': 15});
     expect(set(first).focusMin, 15);
     expect(timer(first).plannedSeconds, 3000);
     now = DateTime(2026, 12, 28, 9, 20);
@@ -176,7 +176,7 @@ void main() {
 
   test('saving them is remembered without a signal', () async {
     final App first = await open();
-    await first.read(authControllerProvider.notifier).saveFocusSettings(
+    await first.read(authControllerProvider.notifier).saveProfile(
         <String, dynamic>{'focusMin': 40, 'focusGoalMin': null});
     expect(lengths(first), <int?>[40, 10, 30, null]);
     await first.close();

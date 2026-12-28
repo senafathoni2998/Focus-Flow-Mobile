@@ -1,4 +1,6 @@
 import '../../models/task.dart';
+import '../date_format.dart';
+import '../recurrence.dart';
 import 'queue_op.dart';
 
 /// Folds pending writes over the last thing the server said.
@@ -16,6 +18,27 @@ import 'queue_op.dart';
 
 /// What the row badge shows.
 enum PendingState { queued, sending, failed }
+
+/// The rule that the server will make of what a request says in `recurrence`.
+Map<String, dynamic>? _ruleJson(Object? raw) {
+  final Repeat? r = Repeat.of(raw);
+  if (r == null) return null;
+  return <String, dynamic>{...r.toJson(), 'count': r.times, 'completedCount': 0};
+}
+
+/// One of a series that moves takes its start along.
+Map<String, dynamic> _moved(Map<String, dynamic> row, Object? to) {
+  final DateTime? start = Dates.parse(row['startDate']);
+  final DateTime? due = Dates.parse(row['dueDate']);
+  final DateTime? next = Dates.parse(to);
+  return <String, dynamic>{
+    ...row,
+    'dueDate': to,
+    if (start != null && due != null && next != null)
+      'startDate': Dates.ymd(
+          DateTime(start.year, start.month, start.day + Dates.daysBetween(due, next))),
+  };
+}
 
 /// Build the task JSON the server would have returned for a create body.
 ///
@@ -58,9 +81,7 @@ Map<String, dynamic> taskJsonFromCreateBody(
             .map((String n) => <String, dynamic>{'id': n, 'name': n, 'color': null})
             .toList()
         : <Map<String, dynamic>>[],
-    'recurrence': rawRecurrence is String
-        ? <String, dynamic>{'freq': rawRecurrence, 'interval': null}
-        : null,
+    'recurrence': _ruleJson(rawRecurrence),
     'reminders': rawReminders is List
         ? rawReminders
             .whereType<String>()
@@ -133,9 +154,16 @@ Map<String, dynamic> applyPatchToTaskJson(
 
   if (body.containsKey('recurrence')) {
     final Object? raw = body['recurrence'];
-    out['recurrence'] = raw is String
-        ? <String, dynamic>{'freq': raw, 'interval': null}
-        : null;
+    final Object? had = out['recurrence'];
+    // The server takes the word of the rule it has as no change to it.
+    if (raw is! String || had is! Map || had['freq'] != raw) out['recurrence'] = _ruleJson(raw);
+  }
+
+  // It starts no later than it is due.
+  if (body.containsKey('dueDate') || body.containsKey('startDate')) {
+    final DateTime? start = Dates.parse(out['startDate']);
+    final DateTime? due = Dates.parse(out['dueDate']);
+    if (start != null && due != null && start.isAfter(due)) out['startDate'] = out['dueDate'];
   }
 
   return out;
@@ -244,7 +272,7 @@ List<Task> applyQueue(
           if (isDead) break; // still on its old day
           final int i = indexOf(op.target);
           if (i < 0) break;
-          rows[i] = <String, dynamic>{...rows[i], 'dueDate': op.body?['to']};
+          rows[i] = _moved(rows[i], op.body?['to']);
         }
 
       case OpKind.reopenTask:

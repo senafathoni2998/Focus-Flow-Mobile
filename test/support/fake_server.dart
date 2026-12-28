@@ -80,6 +80,17 @@ class FakeServer {
   /// `trashId`.
   bool old = false;
 
+  /// Passwords, 'secret' until changed, and how often each account has had its
+  /// tokens made void. A token is the account id, and after that `id#times`.
+  final Map<String, String> passwords = <String, String>{};
+  final Map<String, int> epochs = <String, int>{};
+
+  /// Answer a password with "too many tries".
+  bool tooMany = false;
+
+  String _token(String account) =>
+      epochs[account] == null ? account : '$account#${epochs[account]}';
+
   /// What each account has set. None of it on an [old] server.
   final Map<String, Row> settings = <String, Row>{};
 
@@ -181,7 +192,8 @@ class FakeServer {
       (await r.response.detachSocket(writeHeaders: false)).destroy();
 
   (int, Object?) _answer(
-      String account, String method, String path, Map<String, String> query, Row body) {
+      String token, String method, String path, Map<String, String> query, Row body) {
+    final String account = token.split('#').first;
     final List<String> parts = path.split('/').skip(1).toList();
     final String collection = _addresses[parts.first] ?? parts.first;
     final bool sessions = collection == 'focusSessions';
@@ -190,17 +202,33 @@ class FakeServer {
       final String id = body['email'] as String;
       return (200, <String, dynamic>{
         'user': <String, dynamic>{'id': id, 'email': id},
-        'accessToken': id,
-        'refreshToken': id,
+        'accessToken': _token(id),
+        'refreshToken': _token(id),
       });
     }
     if (path == '/auth/refresh') {
-      final Object? id = body['refreshToken'];
-      return refreshes
+      final String id = body['refreshToken'] as String;
+      return refreshes && id == _token(id.split('#').first)
           ? (200, <String, dynamic>{'accessToken': id, 'refreshToken': id})
           : (401, <String, dynamic>{'error': 'Sign in again'});
     }
-    if (expired.contains(account)) return (401, <String, dynamic>{'error': 'Unauthorized'});
+    if (expired.contains(account) || token != _token(account)) {
+      return (401, <String, dynamic>{'error': 'Unauthorized'});
+    }
+    if (path == '/auth/password') {
+      if (old) return (404, null);
+      if (tooMany) return (429, <String, dynamic>{'error': 'Too many requests'});
+      if (body['password'] != (passwords[account] ?? 'secret')) {
+        return (401, <String, dynamic>{'error': 'Invalid password'});
+      }
+      if (body['newPassword'] case final String next) passwords[account] = next;
+      epochs[account] = (epochs[account] ?? 0) + 1;
+      return (200, <String, dynamic>{
+        'user': <String, dynamic>{'id': account, 'email': account},
+        'accessToken': _token(account),
+        'refreshToken': _token(account),
+      });
+    }
     if (path == '/auth/me') {
       if (method == 'PATCH') {
         if (old) return (405, null);
@@ -326,6 +354,12 @@ class FakeServer {
       put('tasks', <String, dynamic>{'id': parts[1], 'dueDate': before['dueDate'], 'status': before['status']},
           account: account);
       return (200, written(parts[1]));
+    }
+    // Shown on another day than it is on: somebody else has finished it since.
+    if (collection == 'tasks' && parts.last == 'complete' && existing['recurrence'] != null) {
+      if (!old && query['on'] != null && query['on'] != existing['dueDate']) {
+        return (409, <String, dynamic>{'error': 'This was finished already. It is on Mon, Jan 4 now.'});
+      }
     }
     // A repeating task rolls on to the next day, unless that was the last time.
     if (collection == 'tasks' && parts.last == 'complete' && existing['recurrence'] != null) {

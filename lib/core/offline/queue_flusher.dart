@@ -466,11 +466,9 @@ class QueueFlusher {
         case OpOutcome.terminal:
           // Remove it WITHOUT dead-lettering. The user is looking at the editor
           // and gets the server's own message inline, exactly as before.
-          final int i = _indexOfSent(head);
-          if (i >= 0) {
-            await _commit(_doc.copyWith(ops: _notWaitingFor(head, _without(i))));
-          }
+          await _drop(head);
           _state = FlushState.idle;
+          if (_finishedElsewhere(head, res)) _onDrained(<OpEntity>{head.entity});
           throw ApiException(
             res.message ?? 'Could not save this change.',
             statusCode: res.status,
@@ -614,6 +612,12 @@ class QueueFlusher {
           await _succeedHead(head, res, r.op!);
 
         case OpOutcome.terminal:
+          if (_finishedElsewhere(head, res)) {
+            // Done, which is what was asked. The pull that follows says where it is.
+            _touched.add(head.entity);
+            await _drop(head);
+            break;
+          }
           // The pass CONTINUES: one rejected title must not block every other
           // write behind it forever.
           await _dieHead(head,
@@ -925,6 +929,16 @@ class QueueFlusher {
 
     await _commit(
         _doc.copyWith(ops: remaining, dead: dead, droppedDead: dropped));
+  }
+
+  /// A repeating task that is not on the day it was shown on any more.
+  static bool _finishedElsewhere(QueuedOp op, TransportResult res) =>
+      op.kind == OpKind.completeTask && op.body?['on'] != null && res.status == 409;
+
+  /// Take [op] out without a word, with what was waiting for its answer.
+  Future<void> _drop(QueuedOp op) async {
+    final int i = _indexOfSent(op);
+    if (i >= 0) await _commit(_doc.copyWith(ops: _notWaitingFor(op, _without(i))));
   }
 
   /// [ops] without those that need the answer to [op].

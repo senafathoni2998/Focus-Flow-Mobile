@@ -5,6 +5,7 @@ import '../../core/constants.dart';
 import '../../core/date_format.dart';
 import '../../core/offline/queue_flusher.dart';
 import '../../core/quick_add.dart';
+import '../../core/recurrence.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/today_provider.dart';
@@ -70,7 +71,11 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
         if (read.minutes != null) 'timeEstimateMin': read.minutes,
         if (remind)
           'reminders': <String>[Dates.utcIso(DateTime.parse('$date ${read.time}'))],
-        if (read.repeat != null) 'recurrence': read.repeat,
+        if (read.repeat != null)
+          'recurrence': wireRepeat(
+              Repeat(read.repeat!,
+                  interval: read.interval ?? 1, byWeekday: read.byWeekday ?? const <int>[]),
+              null),
       },
       list?.name,
     );
@@ -120,8 +125,8 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
             '${remind.hour.toString().padLeft(2, '0')}:${remind.minute.toString().padLeft(2, '0')}'),
       if (body['timeEstimateMin'] != null)
         chip(Icons.timer_outlined, '${body['timeEstimateMin']} min'),
-      if (body['recurrence'] != null)
-        chip(Icons.repeat, kRecurrenceLabels[body['recurrence']]!),
+      if (Repeat.of(body['recurrence']) case final Repeat r)
+        chip(Icons.repeat, repeatLabel(r.freq, r.interval, r.byWeekday)),
       if (list != null) chip(Icons.folder_outlined, list),
       if (body['priority'] != null) chip(Icons.flag, kPriorityLabels[body['priority']]!),
       for (final String tag in (body['tags'] as List<String>?) ?? const <String>[])

@@ -108,6 +108,17 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     ));
   }
 
+  PopupMenuItem<String> _menuItem(String value, IconData icon, String label) => PopupMenuItem(
+        value: value,
+        child: Row(
+          children: [
+            Icon(icon, size: 18),
+            const SizedBox(width: 8),
+            Text(label),
+          ],
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final async = ref.watch(tasksControllerProvider);
@@ -176,32 +187,30 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 MaterialPageRoute(builder: (_) => const FocusScreen()),
               ),
             ),
-            IconButton(
-              icon: const Icon(Icons.search),
-              onPressed: () => setState(() => _searching = true),
-            ),
-            IconButton(
-              tooltip: filter.showCompleted ? 'Hide completed' : 'Show completed',
-              icon: Icon(filter.showCompleted ? Icons.visibility : Icons.visibility_off),
-              onPressed: () => ref.read(taskFilterProvider.notifier).state =
-                  filter.copyWith(showCompleted: !filter.showCompleted),
-            ),
+            // Only what is used all the time has a button of its own: with more of
+            // them the title was cut off on a phone.
             PopupMenuButton<String>(
-              icon: const Icon(Icons.sort),
-              onSelected: (v) =>
-                  ref.read(taskFilterProvider.notifier).state = filter.copyWith(sort: v),
+              tooltip: 'More options',
+              onSelected: (v) {
+                if (v == 'search') {
+                  setState(() => _searching = true);
+                  return;
+                }
+                ref.read(taskFilterProvider.notifier).state = v == 'completed'
+                    ? filter.copyWith(showCompleted: !filter.showCompleted)
+                    : filter.copyWith(sort: v);
+              },
               itemBuilder: (_) => [
+                _menuItem('search', Icons.search, 'Search'),
+                _menuItem(
+                  'completed',
+                  filter.showCompleted ? Icons.visibility : Icons.visibility_off,
+                  filter.showCompleted ? 'Hide completed' : 'Show completed',
+                ),
+                const PopupMenuDivider(),
+                const PopupMenuItem(enabled: false, child: Text('Sort by')),
                 for (final e in kSortOptions.entries)
-                  PopupMenuItem(
-                    value: e.key,
-                    child: Row(
-                      children: [
-                        Icon(filter.sort == e.key ? Icons.check : Icons.sort, size: 18),
-                        const SizedBox(width: 8),
-                        Text(e.value),
-                      ],
-                    ),
-                  ),
+                  _menuItem(e.key, filter.sort == e.key ? Icons.check : Icons.sort, e.value),
               ],
             ),
           ],

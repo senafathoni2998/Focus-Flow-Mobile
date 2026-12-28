@@ -247,6 +247,23 @@ class FakeServer {
     // POST /habits/:id/checkin, the one write that is answered with the figures.
     if (parts.last == 'checkin') {
       final Row stats = existing['stats'] as Row;
+      // A server that sends `recent` adds up the day that was named, and says what
+      // that does to "today" only if it was today.
+      if (existing['recent'] case final Map<String, dynamic> recent) {
+        final String date = body['date'] as String;
+        final num amount = (recent[date] as num? ?? 0) + (body['delta'] as num);
+        final Row next = <String, dynamic>{...recent, date: amount};
+        if (amount <= 0) next.remove(date);
+        final Row habit = existing
+          ..['recent'] = next
+          ..['stats'] = <String, dynamic>{
+            ...stats,
+            if (date == stats['day']) 'todayAmount': amount < 0 ? 0 : amount,
+            if (date == stats['day']) 'todayDone': amount >= 1,
+            'currentStreak': (stats['currentStreak'] as int) + 1,
+          };
+        return (200, <String, dynamic>{'habit': habit});
+      }
       final Row habit = existing
         ..['stats'] = <String, dynamic>{
           ...stats,

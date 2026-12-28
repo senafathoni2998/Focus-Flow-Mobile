@@ -10,6 +10,21 @@ import '../../providers/filter_provider.dart';
 import '../../providers/habits_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
+import 'habit_detail_screen.dart';
+
+/// Silent when it lands, a word when it does not. A toast on every tap of a +1
+/// button would be worse than no feedback — the number moving IS the feedback,
+/// and the cloud badge says the rest.
+Future<void> saveCheckIn(BuildContext context, Future<SubmitOutcome> Function() f) async {
+  try {
+    final SubmitOutcome outcome = await f();
+    if (outcome == SubmitOutcome.deferred && context.mounted) showOfflineSaved(context);
+  } catch (e) {
+    if (context.mounted) showError(context, e);
+  }
+}
+
+String formatAmount(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
 
 class HabitsScreen extends ConsumerWidget {
   const HabitsScreen({super.key});
@@ -82,23 +97,9 @@ class _HabitCard extends ConsumerWidget {
     // that DEPENDS on the create, so the queue holds it until the real id
     // exists and then substitutes it — checking in a habit you just made
     // offline is the ordinary case, not an error.
-    Future<void> run(Future<SubmitOutcome> Function() f) async {
-      try {
-        // Silent when it lands, a word when it does not. A toast on every tap of
-        // a +1 button would be worse than no feedback — the number moving IS the
-        // feedback, and the cloud badge says the rest.
-        final SubmitOutcome outcome = await f();
-        if (outcome == SubmitOutcome.deferred && context.mounted) {
-          showOfflineSaved(context);
-        }
-      } catch (e) {
-        if (context.mounted) showError(context, e);
-      }
-    }
-
     return SoftCard(
       onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => HabitEditorScreen(habit: habit)),
+        MaterialPageRoute(builder: (_) => HabitDetailScreen(habitId: habit.id)),
       ),
       child: Row(
         children: [
@@ -140,23 +141,19 @@ class _HabitCard extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Row(
+                Wrap(
+                  spacing: 12,
                   children: [
-                    Icon(Icons.local_fire_department, size: 15, color: color),
-                    const SizedBox(width: 2),
-                    Text('${s.currentStreak}${s.streakUnit == 'week' ? 'w' : 'd'}',
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                    const SizedBox(width: 12),
-                    Icon(Icons.calendar_today, size: 13, color: scheme.onSurfaceVariant),
-                    const SizedBox(width: 3),
-                    Text('${s.monthlyRate}% this month',
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    _figure(context, Icons.local_fire_department, color,
+                        '${s.currentStreak}${s.streakUnit == 'week' ? 'w' : 'd'}'),
+                    _figure(context, Icons.calendar_today, scheme.onSurfaceVariant,
+                        '${s.monthlyRate}% this month'),
                   ],
                 ),
                 if (habit.isAmount) ...[
                   const SizedBox(height: 4),
                   Text(
-                    '${_fmt(s.todayAmount)} / ${_fmt(habit.targetAmount ?? 1)} ${habit.unit ?? ''} today',
+                    '${formatAmount(s.todayAmount)} / ${formatAmount(habit.targetAmount ?? 1)} ${habit.unit ?? ''} today',
                     style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                   ),
                 ],
@@ -169,12 +166,12 @@ class _HabitCard extends ConsumerWidget {
               children: [
                 IconButton.filledTonal(
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => run(() => ctrl.checkIn(habit.id, delta: -1)),
+                  onPressed: () => saveCheckIn(context, () => ctrl.checkIn(habit.id, delta: -1)),
                   icon: const Icon(Icons.remove),
                 ),
                 IconButton.filledTonal(
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => run(() => ctrl.checkIn(habit.id, delta: 1)),
+                  onPressed: () => saveCheckIn(context, () => ctrl.checkIn(habit.id, delta: 1)),
                   icon: const Icon(Icons.add),
                 ),
               ],
@@ -182,7 +179,7 @@ class _HabitCard extends ConsumerWidget {
           else
             IconButton(
               iconSize: 34,
-              onPressed: () => run(() => ctrl.checkIn(habit.id, delta: s.todayDone ? -1 : 1)),
+              onPressed: () => saveCheckIn(context, () => ctrl.checkIn(habit.id, delta: s.todayDone ? -1 : 1)),
               icon: Icon(
                 s.todayDone ? Icons.check_circle : Icons.radio_button_unchecked,
                 color: s.todayDone ? color : scheme.outline,
@@ -193,7 +190,18 @@ class _HabitCard extends ConsumerWidget {
     );
   }
 
-  String _fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
+  Widget _figure(BuildContext context, IconData icon, Color color, String text) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 3),
+          Flexible(
+            child: Text(text,
+                style: TextStyle(
+                    fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          ),
+        ],
+      );
 }
 
 /// Create / edit a habit.

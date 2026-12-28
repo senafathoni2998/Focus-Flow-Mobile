@@ -117,14 +117,14 @@ class HabitsController extends ServerListController<Habit> {
     return (await _queue.submit(op)).outcome;
   }
 
-  /// Check in [delta] (default +1) for today.
+  /// Check in [delta] (default +1) for [day], today unless it is named.
   ///
   /// QUEUED, finally. The refusal was never about the wire — the route is
   /// key-wrapped — it was that offline the tile did not move, so the user tapped
   /// again and produced two ops with two DIFFERENT keys. The overlay now moves
   /// it, and consecutive taps merge into one op, so that second tap cannot
   /// happen for the reason it used to.
-  Future<SubmitOutcome> checkIn(String id, {int delta = 1}) async {
+  Future<SubmitOutcome> checkIn(String id, {int delta = 1, DateTime? day}) async {
     // THE DAY IS FROZEN HERE, and it is the whole reason this needed care. The
     // server defaults an absent `date` to ITS today, so a tap at 23:50 that
     // sends at 00:05 would be recorded against tomorrow — Monday goes unchecked
@@ -132,7 +132,7 @@ class HabitsController extends ServerListController<Habit> {
     // Same defect the focus timer's frozen startTime exists to prevent.
     final body = <String, dynamic>{
       'delta': delta,
-      'date': Dates.ymd(ref.read(clockProvider)()),
+      'date': Dates.ymd(day ?? ref.read(clockProvider)()),
     };
     final op = QueuedOp(
       id: newOpId(),

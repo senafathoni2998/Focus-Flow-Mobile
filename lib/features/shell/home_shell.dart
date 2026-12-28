@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -6,6 +8,8 @@ import '../../providers/dashboard_provider.dart';
 import '../../providers/goals_provider.dart';
 import '../../providers/habits_provider.dart';
 import '../../providers/lists_provider.dart';
+import '../../providers/saved_filters_provider.dart';
+import '../../providers/server_pull.dart';
 import '../../providers/tags_provider.dart';
 import '../../providers/providers.dart';
 import '../../core/offline/queue_flusher.dart';
@@ -26,8 +30,13 @@ class HomeShell extends ConsumerStatefulWidget {
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends ConsumerState<HomeShell> {
+class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserver {
   int _index = 0;
+
+  /// Whether the app has been off the screen. A permission dialog or the
+  /// notification shade passing over it also ends in `resumed`, and is not that.
+  bool _wasAway = false;
+
   /// Guards against opening the editor twice for one share: build() and the
   /// ref.listen below can both reach _consumePendingShare in the same frame,
   /// and the pending value is not cleared until the post-frame callback runs.
@@ -41,18 +50,50 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     SettingsScreen(),
   ];
 
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden) _wasAway = true;
+    if (state != AppLifecycleState.resumed) return;
+    // The cheapest reliable "the network may be back" signal there is: no package,
+    // no permission, no polling. The other one is any request that succeeds.
+    ref.read(queueFlusherProvider).kick();
+    if (!_wasAway) return;
+    _wasAway = false;
+    unawaited(ref.read(serverPullProvider).pull());
+    // Check-ins made elsewhere, the percent of a goal counted from its tasks and
+    // the figures on Stats never show up as a change, so those tabs load again.
+    if (_index != 0) _refresh(_index);
+  }
+
   void _onSelect(int i) {
     setState(() => _index = i);
-    // Pull fresh data for the tab being opened (cheap, keeps derived views current).
-    switch (i) {
+    _refresh(i);
+  }
+
+  /// Pull fresh data for a tab (cheap, keeps derived views current).
+  void _refresh(int tab) {
+    switch (tab) {
       case 0:
         ref.read(tasksControllerProvider.notifier).refresh();
-        // Tags and lists were fetched once per process in their constructors with
-        // no refresh path at all, so a tag created implicitly through the task
+        // These were fetched once per process in their constructors with no
+        // refresh path at all, so a tag created implicitly through the task
         // editor never showed up as a filter chip or a suggestion until the app was
         // restarted — and the user retyped it, creating case-variant duplicates.
         ref.read(tagsControllerProvider.notifier).refresh();
         ref.read(listsControllerProvider.notifier).refresh();
+        ref.read(savedFiltersControllerProvider.notifier).refresh();
         break;
       case 4:
         // Bootstrap may have opened the app optimistically without a profile

@@ -11,6 +11,11 @@ class TaskRepository {
     return asMapList(asMap(data)['tasks']).map(Task.fromJson).toList();
   }
 
+  /// Replace what [list] falls back to when there is no signal.
+  Future<void> saveCopy(List<Task> rows) => _api.saveCopy('/tasks', <String, dynamic>{
+        'tasks': rows.map((Task t) => t.toJson()).toList(),
+      });
+
   Future<Task> create(Map<String, dynamic> body) async {
     final data = await _api.postJson('/tasks', body: body);
     return Task.fromJson(asMap(asMap(data)['task']));

@@ -19,9 +19,10 @@ class DashboardController extends StateNotifier<AsyncValue<DashboardSummary>> {
 
   Future<void> refresh() async {
     try {
-      state = AsyncValue.data(await _repo.dashboard());
+      final DashboardSummary summary = await _repo.dashboard();
+      if (mounted) state = AsyncValue.data(summary);
     } catch (e, st) {
-      state = AsyncValue.error(e, st);
+      if (mounted) state = AsyncValue.error(e, st);
     }
   }
 }

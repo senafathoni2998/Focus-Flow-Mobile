@@ -107,6 +107,31 @@ Future<void> settle() async {
   }
 }
 
+/// Reads the file at once, and hands it over when the test says so.
+class _SlowStore extends WriteQueueStore {
+  _SlowStore({super.directory});
+
+  Completer<void>? gate;
+
+  @override
+  Future<QueueDoc> load() async {
+    final QueueDoc doc = await super.load();
+    await gate?.future;
+    return doc;
+  }
+}
+
+/// Takes as long over each write as the test wants.
+class _SlowDisk extends WriteQueueStore {
+  final List<Completer<void>> writes = <Completer<void>>[];
+
+  @override
+  Future<void> save(QueueDoc doc) {
+    writes.add(Completer<void>());
+    return writes.last.future;
+  }
+}
+
 void main() {
   late Directory dir;
   late WriteQueueStore store;
@@ -126,8 +151,10 @@ void main() {
       transport: transport,
       currentUserId: () async => uid,
       onChanged: (QueueDoc _, String? __, FlushState ___, bool ____) {},
-      onServerRow: (OpKind _, OpEntity __, Map<String, dynamic> row) =>
-          serverTasks.add(row),
+      onSent: (QueuedOp _, String __, Map<String, dynamic>? row) {
+        if (row != null) serverTasks.add(row);
+      },
+      versionUnder: (Map<String, dynamic> _) => null,
       onDrained: (Set<OpEntity> _) => drained++,
       nowMs: () => now,
     );
@@ -152,6 +179,39 @@ void main() {
     await pump();
     await store.idle;
     if (await dir.exists()) await dir.delete(recursive: true);
+  });
+
+  test('what was sent leaves the queue and lands in its list in one go', () async {
+    final _SlowDisk disk = _SlowDisk()..setScope('u1');
+    bool landed = false;
+    bool? landedByThen;
+    transport = FakeTransport(<TransportResult>[ok()]);
+    flusher = QueueFlusher(
+      store: disk,
+      transport: transport,
+      currentUserId: () async => uid,
+      onChanged: (QueueDoc doc, String? _, FlushState __, bool ___) {
+        // Whatever is drawn from here on goes without the pending change.
+        if (transport.sent.isNotEmpty && doc.ops.isEmpty) {
+          scheduleMicrotask(() => landedByThen ??= landed);
+        }
+      },
+      onSent: (QueuedOp _, String __, Map<String, dynamic>? ___) => landed = true,
+      versionUnder: (Map<String, dynamic> _) => null,
+      onDrained: (Set<OpEntity> _) {},
+      nowMs: () => now,
+    );
+    // Sent and answered while the file that says it is waiting is still being
+    // written, so the end of that write is the first the screens hear of it.
+    unawaited(flusher.submit(mkOp('a', assigns: 'local_a')));
+    unawaited(flusher.flush());
+    await pump();
+    expect(disk.writes, hasLength(2));
+    disk.writes.first.complete();
+    await pump();
+
+    expect(landedByThen, isTrue);
+    disk.writes.last.complete();
   });
 
   test('ops go out in seq order and the queue ends empty', () async {
@@ -409,7 +469,8 @@ void main() {
         return calls <= 1 ? 'u1' : 'u2';
       },
       onChanged: (QueueDoc _, String? __, FlushState ___, bool ____) {},
-      onServerRow: (OpKind _, OpEntity __, Map<String, dynamic> ___) {},
+      onSent: (QueuedOp _, String __, Map<String, dynamic>? ___) {},
+      versionUnder: (Map<String, dynamic> _) => null,
       onDrained: (Set<OpEntity> _) {},
       nowMs: () => now,
     );
@@ -646,7 +707,8 @@ void main() {
         transport: gated,
         currentUserId: () async => uid,
         onChanged: (QueueDoc _, String? __, FlushState ___, bool ____) {},
-        onServerRow: (OpKind _, OpEntity __, Map<String, dynamic> ___) {},
+        onSent: (QueuedOp _, String __, Map<String, dynamic>? ___) {},
+        versionUnder: (Map<String, dynamic> _) => null,
         onDrained: (Set<OpEntity> _) {},
         nowMs: () => now,
       );
@@ -691,7 +753,8 @@ void main() {
         transport: gated,
         currentUserId: () async => uid,
         onChanged: (QueueDoc _, String? __, FlushState ___, bool ____) {},
-        onServerRow: (OpKind _, OpEntity __, Map<String, dynamic> ___) {},
+        onSent: (QueuedOp _, String __, Map<String, dynamic>? ___) {},
+        versionUnder: (Map<String, dynamic> _) => null,
         onDrained: (Set<OpEntity> _) {},
         nowMs: () => now,
       );
@@ -766,6 +829,57 @@ void main() {
       await flusher.advanceSyncCursor('2026-08-05T10:00:00.000Z');
       expect(flusher.syncCursor, isNull);
     });
+  });
+
+  test('getting through again does not cut short a wait the server asked for', () async {
+    flusher = build(<TransportResult>[http(503), ok()]);
+    await flusher.submit(mkOp('a', assigns: 'local_a'));
+    flusher.networkIsBack();
+    await settle();
+
+    expect(transport.sent, hasLength(1));
+    expect(flusher.pendingCount, 1);
+  });
+
+  test('signing in as somebody else while a queue is still being read', () async {
+    final _SlowStore slow = _SlowStore(directory: dir);
+    store = slow;
+    await slow.save(QueueDoc(seq: 1, ops: <QueuedOp>[mkOp('a', assigns: 'local_a').copyWith(seq: 1)]));
+    flusher = build(<TransportResult>[]);
+    slow.gate = Completer<void>();
+    final Future<void> first = flusher.setScope('u1');
+    await settle();
+    expect(flusher.account, isNull);
+    final Completer<void> late = slow.gate!;
+    slow.gate = null;
+    uid = 'u2';
+    await flusher.setScope('u2');
+    late.complete();
+    await first;
+
+    expect(flusher.account, 'u2');
+    expect(flusher.pendingCount, 0);
+  });
+
+  test('asking twice for the same account does not bring back what was sent', () async {
+    // A launch does: once for the stored id, once when the server confirms it.
+    final _SlowStore slow = _SlowStore(directory: dir);
+    store = slow;
+    flusher = build(<TransportResult>[offline(), ok()]);
+    await flusher.setScope('u1');
+    await flusher.submit(mkOp('a', assigns: 'local_a'));
+    expect(flusher.pendingCount, 1);
+
+    slow.gate = Completer<void>();
+    final Future<void> again = flusher.setScope('u1');
+    await settle(); // whoever reads the file now still finds it there
+    await flusher.flush(force: true); // sent meanwhile
+    slow.gate!.complete();
+    await again;
+    await settle();
+
+    expect(flusher.pendingCount, 0);
+    expect(transport.sent, hasLength(2));
   });
 
   test('a signed-out flusher holds nothing in memory', () async {

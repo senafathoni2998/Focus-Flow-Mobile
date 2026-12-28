@@ -25,8 +25,8 @@ class _RecordingTasks extends TasksController {
   }
 
   @override
-  Future<SubmitOutcome> update(String id, Map<String, dynamic> body) async {
-    saved.add(body);
+  Future<SubmitOutcome> update(String id, Map<String, dynamic> body, {DateTime? basedOn}) async {
+    saved.add(<String, dynamic>{...body, 'basedOn': basedOn});
     return SubmitOutcome.sent;
   }
 }
@@ -98,5 +98,20 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(saved.single['tags'], <String>['errands', 'urgent']);
+  });
+
+  testWidgets('an edit says which version it was made on', (WidgetTester tester) async {
+    await open(
+      tester,
+      task: Task.fromJson(<String, dynamic>{
+        'id': 't1',
+        'title': 'Buy milk',
+        'updatedAt': '2026-12-27T09:00:00.000Z',
+      }),
+    );
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+
+    expect((saved.single['basedOn'] as DateTime).toUtc(), DateTime.utc(2026, 12, 27, 9));
   });
 }

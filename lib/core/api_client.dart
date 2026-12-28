@@ -25,7 +25,6 @@ class ApiClient {
     this.onSessionExpired,
     this.cache,
     this.onServingCache,
-    this.onNetworkOk,
   }) {
     final options = BaseOptions(
       baseUrl: apiBase,
@@ -130,7 +129,10 @@ class ApiClient {
   /// drain. That is why no connectivity package is needed — link state would
   /// report "connected" behind a captive portal or against a LAN backend that
   /// is down, which is exactly the case this app hits.
-  final void Function()? onNetworkOk;
+  ///
+  /// Set by the queue rather than passed in: the queue is built on this client,
+  /// so a client that went looking for the queue would be going in a circle.
+  void Function()? onNetworkOk;
 
   late final Dio _dio;
   late final Dio _bare;
@@ -225,21 +227,31 @@ class ApiClient {
     return '$path?${parts.join('&')}';
   }
 
-  Future<dynamic> getJson(String path, {Map<String, dynamic>? query}) async {
+  /// Pass [keepCopy] false for an answer that is no use later: it is neither
+  /// stored nor, without a signal, looked for on disk.
+  Future<dynamic> getJson(
+    String path, {
+    Map<String, dynamic>? query,
+    bool keepCopy = true,
+  }) async {
     final key = _cacheKey(path, query);
+    final askedBy = cache?.scope;
     try {
       final r = await _dio.get<dynamic>(path, queryParameters: query);
       final data = _requireJson(r.data, r.statusCode);
-      // Only successful, well-formed responses are worth keeping.
-      unawaited(cache?.write(key, data) ?? Future.value());
-      onServingCache?.call(false);
+      if (keepCopy) {
+        // Only successful, well-formed responses are worth keeping, and only for
+        // whoever asked: somebody else may have signed in since.
+        if (cache?.scope == askedBy) unawaited(saveCopy(key, data));
+        onServingCache?.call(false);
+      }
       onNetworkOk?.call();
       return data;
     } on DioException catch (e) {
       // Fall back to disk ONLY for transport failures. A 4xx is the server
       // answering — serving stale data over a 401 or a 404 would hide a real
       // problem behind data that looks fine.
-      if (cache != null && _isTransport(e)) {
+      if (keepCopy && cache != null && _isTransport(e)) {
         final cached = await cache!.read(key);
         if (cached != null) {
           onServingCache?.call(true);
@@ -249,6 +261,10 @@ class ApiClient {
       throw ApiException.fromDio(e);
     }
   }
+
+  /// Replace what a GET of [path] falls back to when there is no signal.
+  Future<void> saveCopy(String path, Object? body) =>
+      cache?.write(path, body) ?? Future<void>.value();
 
   /// True when the request never got an answer, as opposed to getting a bad one.
   bool _isTransport(DioException e) {

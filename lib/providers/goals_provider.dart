@@ -1,106 +1,49 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../data/goal_repository.dart';
 import '../models/goal.dart';
+import '../core/offline/goal_overlay.dart';
 import '../core/offline/queue_flusher.dart';
 import '../core/offline/queue_op.dart';
 import 'providers.dart';
+import 'server_list_controller.dart';
 import 'write_queue_provider.dart';
 
-class GoalsController extends StateNotifier<AsyncValue<List<Goal>>> {
-  GoalsController(this._ref) : super(const AsyncValue.loading()) {
-    load();
-  }
+/// The goals the server knows, archived ones left out as `GET /goals` does.
+/// Pending writes are folded on top in [allGoalsProvider].
+class GoalsController extends ServerListController<Goal> {
+  GoalsController(super.ref);
 
-  final Ref _ref;
-  GoalRepository get _repo => _ref.read(goalRepositoryProvider);
-  QueueFlusher get _queue => _ref.read(queueFlusherProvider);
-  List<Goal> get _current => state.valueOrNull ?? const <Goal>[];
+  QueueFlusher get _queue => ref.read(queueFlusherProvider);
 
-  /// The same staleness guard TasksController carries: a slow GET landing after
-  /// an acked write would otherwise drop a goal the user just made.
-  int _gen = 0;
+  @override
+  Future<List<Goal>> fetch() => ref.read(goalRepositoryProvider).list();
+  @override
+  Future<void> saveCopy(List<Goal> rows) => ref.read(goalRepositoryProvider).saveCopy(rows);
+  @override
+  Goal parse(Map<String, dynamic> row) => Goal.fromJson(row);
+  @override
+  String idOf(Goal row) => row.id;
+  @override
+  bool belongs(Goal row) => row.status != 'archived';
 
-  Future<void> load() async {
-    state = const AsyncValue.loading();
-    await refresh();
-  }
-
-  Future<void> refresh() async {
-    final gen = ++_gen;
-    try {
-      final fetched = await _repo.list();
-      if (gen != _gen) return;
-      state = AsyncValue.data(fetched);
-    } catch (e, st) {
-      if (gen != _gen) return;
-      // Keep the cached list alongside the error. Replacing it outright collapsed
-      // the collection to [], so a mutation whose follow-up refresh failed (a POST
-      // that succeeded, then a Wi-Fi -> LTE handover) blanked the whole screen and
-      // read as "save failed" — inviting a duplicate.
-      state = state.hasValue
-          ? AsyncValue<List<Goal>>.error(e, st).copyWithPrevious(state)
-          : AsyncValue.error(e, st);
-    }
-  }
-
-  /// Like [refresh] but RETHROWS, so a mutation's caller can surface the failure
-  /// instead of it being swallowed into the state and the mutation looking fine.
-  Future<void> reload() async {
-    final gen = ++_gen;
-    final fetched = await _repo.list();
-    if (gen != _gen) return;
-    state = AsyncValue.data(fetched);
+  /// A write is answered without the progress and the task counts, which the server
+  /// works out for the list. As it stands, a goal would be back at 0% until the next
+  /// pull.
+  @override
+  void upsertFromServer(Map<String, dynamic> json) {
+    final Goal? before = held.where((Goal g) => g.id == json['id']).firstOrNull;
+    super.upsertFromServer(
+        withRecomputedProgress(<String, dynamic>{...?before?.toJson(), ...json}));
   }
 
   String _titleOf(String id) {
-    for (final g in _current) {
+    for (final g in held) {
       if (g.id == id) return g.title;
     }
     return '';
   }
 
   int get _now => DateTime.now().millisecondsSinceEpoch;
-
-  /// Merge one delta-sync batch into server truth. Only reached after a drain,
-  /// where the rows carry proper `progress` — the goal LIST endpoint serialises
-  /// it and, since the sync-shape fix, so does the delta.
-  void applyServerDelta(
-    List<Map<String, dynamic>> rows,
-    Set<String> deletedIds, {
-    required bool full,
-  }) {
-    if (full) {
-      _gen++;
-      // `/sync` returns EVERY goal, where `getGoals` filters `status != archived`
-      // — the list this controller holds. Without the filter a full sync would
-      // resurrect archived goals onto the Goals tab.
-      state = AsyncValue.data(
-          rows.map(Goal.fromJson).where((g) => g.status != 'archived').toList());
-      return;
-    }
-    if (rows.isEmpty && deletedIds.isEmpty) return;
-    final list = [..._current];
-    for (final row in rows) {
-      final g = Goal.fromJson(row);
-      final i = list.indexWhere((x) => x.id == g.id);
-      // Archiving is a REMOVAL from this list, not an update to it. The row is
-      // still alive on the server so it gets no tombstone, and upserting it
-      // would leave an archived goal sitting on the board as a ghost.
-      if (g.status == 'archived') {
-        if (i >= 0) list.removeAt(i);
-        continue;
-      }
-      if (i >= 0) {
-        list[i] = g;
-      } else {
-        list.add(g);
-      }
-    }
-    if (deletedIds.isNotEmpty) list.removeWhere((g) => deletedIds.contains(g.id));
-    _gen++;
-    state = AsyncValue.data(list);
-  }
 
   Future<SubmitOutcome> create(Map<String, dynamic> body) async {
     final op = QueuedOp(
@@ -146,12 +89,7 @@ class GoalsController extends StateNotifier<AsyncValue<List<Goal>>> {
       summary: summaryFor(OpKind.deleteGoal, null, _titleOf(id)),
       createdAtMs: _now,
     );
-    final outcome = (await _queue.submit(op)).outcome;
-    if (outcome == SubmitOutcome.sent) {
-      _gen++;
-      state = AsyncValue.data(_current.where((g) => g.id != id).toList());
-    }
-    return outcome;
+    return (await _queue.submit(op)).outcome;
   }
 
   /// QUEUED, finally. See DECISIONS.md F7: the refusal was never about the wire

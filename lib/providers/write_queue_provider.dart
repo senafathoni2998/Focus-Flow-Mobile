@@ -1,20 +1,18 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/api_client.dart';
 import '../core/offline/queue_flusher.dart';
 import '../core/offline/queue_op.dart';
 import '../core/offline/task_overlay.dart';
 import '../core/offline/write_queue_store.dart';
-import '../data/sync_repository.dart';
 import 'providers.dart';
-import 'dashboard_provider.dart';
 import 'goals_provider.dart';
 import 'habits_provider.dart';
 import 'lists_provider.dart';
-import 'session_provider.dart';
-import 'tags_provider.dart';
+import 'server_list_controller.dart';
+import 'server_pull.dart';
 import 'tasks_provider.dart';
 
 /// Riverpod wiring for the offline write queue.
@@ -42,10 +40,10 @@ final queueCorruptedProvider = StateProvider<bool>((ref) => false);
 final droppedDeadProvider = StateProvider<int>((ref) => 0);
 
 final queueFlusherProvider = Provider<QueueFlusher>((ref) {
-  late final QueueFlusher flusher;
-  flusher = QueueFlusher(
+  final ApiClient api = ref.watch(apiClientProvider);
+  final QueueFlusher flusher = QueueFlusher(
     store: ref.watch(writeQueueStoreProvider),
-    transport: ApiClientTransport(ref.watch(apiClientProvider)),
+    transport: ApiClientTransport(api),
     // Read at call time, not captured: the whole point is to notice that the
     // signed-in user CHANGED while a flush was in flight.
     currentUserId: () => ref.read(tokenStorageProvider).getUserId(),
@@ -59,123 +57,49 @@ final queueFlusherProvider = Provider<QueueFlusher>((ref) {
       ref.read(queueCorruptedProvider.notifier).state = recoveredFromCorruption;
       ref.read(droppedDeadProvider.notifier).state = doc.droppedDead;
     },
-    onServerRow: (OpKind kind, OpEntity entity, Map<String, dynamic> row) {
-      // Written into server truth in the same turn the op leaves the queue, so
-      // the row never blinks out between "acked" and "authoritative".
-      switch (entity) {
+    versionUnder: (Map<String, dynamic> task) =>
+        ref.read(tasksControllerProvider.notifier).versionUnder(task),
+    // Into server truth in the same turn the op leaves the queue, so that nothing
+    // blinks out, or back in, until the pull that follows. That pull can fail.
+    onSent: (QueuedOp op, String id, Map<String, dynamic>? row) {
+      final ServerListController<Object> list;
+      switch (op.entity) {
         case OpEntity.task:
-          ref.read(tasksControllerProvider.notifier).upsertFromServer(row);
+          list = ref.read(tasksControllerProvider.notifier);
         case OpEntity.list:
-          ref.read(listsControllerProvider.notifier).upsertFromServer(row);
+          list = ref.read(listsControllerProvider.notifier);
         case OpEntity.goal:
-          // Deliberately NOT folded. POST /goals and PATCH /goals/:id return the
-          // RAW row — goalService applies withProgress/withTaskCounts only in
-          // the LIST endpoints — so upserting an ack would blank the goal to 0%
-          // until the next full fetch. The post-drain delta carries the properly
-          // serialised row instead.
-          break;
+          list = ref.read(goalsControllerProvider.notifier);
         case OpEntity.habit:
-          // A CHECK-IN's ack is folded; every other habit ack is not, and the
-          // difference is what the response actually contains.
-          //
-          // POST /habits and PATCH /habits/:id return the RAW row — withHabitStats
-          // runs only on the list and sync paths — and Habit.fromJson substitutes
-          // HabitStats.empty() when `stats` is missing, so upserting one would
-          // blank the streak to zero. checkInHabit returns the habit WITH
-          // recomputed stats, which is the whole point of that endpoint.
-          //
-          // And here folding is not merely safe, it is required: a check-in
-          // writes HabitCheckIn, never Habit, so the habit's own `updatedAt`
-          // does not move and the post-drain delta will not carry it back. Skip
-          // this and the tick the user just watched go on would come straight
-          // off again the moment the op left the queue.
-          if (kind == OpKind.checkInHabit) {
-            ref.read(habitsControllerProvider.notifier).upsertFromServer(row);
-          }
-          break;
+          list = ref.read(habitsControllerProvider.notifier);
         case OpEntity.session:
           // Nothing to fold. The focus timer runs off local state and its
           // complete/cancel ops reference the session by its LOCAL id, which the
           // queue resolves from the id map — so the server id is never needed on
           // screen. The 7-day summary is refreshed on drain instead.
-          break;
+          return;
       }
+      if (op.removes) {
+        unawaited(list.drop(id));
+        if (op.kind == OpKind.deleteList || op.kind == OpKind.deleteGoal) {
+          unawaited(ref.read(tasksControllerProvider.notifier).forget(<String>{id}));
+        }
+      } else if (row != null) {
+        list.upsertFromServer(row);
+      }
+      // Anything else was only told that it worked. A step of progress is NOT
+      // added here: when its first answer was lost, the goal held by now may have
+      // it already, and nothing would ever correct the sum.
     },
-    onDrained: (Set<OpEntity> touched) {
-      // Everything the queue guessed at locally — order, tag ids, a recurring
-      // task's next date, a list's server id — is only knowable from the server,
-      // so reconcile once the queue is empty rather than after each op.
-      //
-      // ONE delta request, not a full GET per entity. A drain can change more
-      // than it wrote: deleting a list re-parents every task in it to the Inbox
-      // through a database cascade the service never mentions, and creating a
-      // task can mint tags the drawer has never seen. Asking "what changed since
-      // the cursor" covers all of that in a single round trip and returns the
-      // deletions too, which no list endpoint can express.
-      unawaited(_reconcileAfterDrain(ref, flusher, touched));
-    },
+    // Everything the queue guessed at locally is only knowable from the server, so
+    // reconcile once it is empty rather than after each op.
+    onDrained: (_) => unawaited(ref.read(serverPullProvider).pull()),
   );
+  // Any 2xx from any verb means there is a network again.
+  api.onNetworkOk = flusher.networkIsBack;
   ref.onDispose(flusher.dispose);
   return flusher;
 });
-
-/// Pull everything that changed while the queue was draining.
-///
-/// Falls back to the old per-entity refreshes if the delta fails, because a
-/// failed reconcile must not leave the screen showing values the queue only
-/// guessed at — a stale full refresh is better than a confident wrong one.
-///
-/// Takes the flusher rather than reading its provider: [ref] IS that provider's,
-/// and Riverpod refuses a provider that reads itself. Only in debug builds, so
-/// this whole step was missing there and nowhere else.
-Future<void> _reconcileAfterDrain(
-    Ref ref, QueueFlusher flusher, Set<OpEntity> touched) async {
-  try {
-    final SyncDelta delta =
-        await ref.read(syncRepositoryProvider).since(flusher.syncCursor);
-
-    Set<String> deletedOf(String type) => delta.deleted
-        .where((({String id, String type}) d) => d.type == type)
-        .map((({String id, String type}) d) => d.id)
-        .toSet();
-
-    ref.read(tasksControllerProvider.notifier).applyServerDelta(
-        delta.tasks, deletedOf('task'),
-        full: delta.full);
-    ref.read(listsControllerProvider.notifier).applyServerDelta(
-        delta.lists, deletedOf('list'),
-        full: delta.full);
-    ref.read(tagsControllerProvider.notifier).applyServerDelta(
-        delta.tags, deletedOf('tag'),
-        full: delta.full);
-    ref.read(goalsControllerProvider.notifier).applyServerDelta(
-        delta.goals, deletedOf('goal'),
-        full: delta.full);
-    ref.read(habitsControllerProvider.notifier).applyServerDelta(
-        delta.habits, deletedOf('habit'),
-        full: delta.full);
-
-    if (touched.contains(OpEntity.session)) {
-      // A completed pomodoro changes a task's actualMin and the dashboard's
-      // focus total, and neither is derived from anything the delta carries —
-      // both are computed server-side from the session rows.
-      ref.invalidate(recentSessionsProvider);
-      unawaited(ref.read(dashboardControllerProvider.notifier).refresh());
-    }
-
-    // Only now. Advancing first and then failing to apply would skip these
-    // changes for good, since the next request asks for everything since a
-    // point we never processed.
-    await flusher.advanceSyncCursor(delta.serverTime);
-  } catch (_) {
-    if (touched.contains(OpEntity.task) || touched.contains(OpEntity.list)) {
-      unawaited(ref.read(tasksControllerProvider.notifier).refresh());
-    }
-    if (touched.contains(OpEntity.list)) {
-      unawaited(ref.read(listsControllerProvider.notifier).refresh());
-    }
-  }
-}
 
 /// Pending + failed. What the Settings row and the app-bar badge count.
 final unsentCountProvider = Provider<int>((ref) =>
@@ -206,42 +130,3 @@ final listPendingStateProvider =
 
 final habitPendingStateProvider =
     Provider<Map<String, PendingState>>((ref) => _badges(ref, OpEntity.habit));
-
-/// Mounted once above the screen swap, beside the reminder poller.
-///
-/// App resume is the cheapest reliable "the network may be back" signal there
-/// is: no package, no permission, no polling. The other trigger is any 2xx from
-/// any request (see ApiClient.onNetworkOk), which covers the case where the app
-/// was never backgrounded at all.
-class QueueLifecycle extends ConsumerStatefulWidget {
-  const QueueLifecycle({required this.child, super.key});
-  final Widget child;
-
-  @override
-  ConsumerState<QueueLifecycle> createState() => _QueueLifecycleState();
-}
-
-class _QueueLifecycleState extends ConsumerState<QueueLifecycle>
-    with WidgetsBindingObserver {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      ref.read(queueFlusherProvider).kick();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
-}

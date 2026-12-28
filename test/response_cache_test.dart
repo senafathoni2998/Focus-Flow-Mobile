@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -102,5 +103,43 @@ void main() {
 
     expect(await cache.read('/sessions?days=7'), {'d': 7});
     expect(await cache.read('/sessions?days=30'), {'d': 30});
+  });
+
+  group('writes that overlap', () {
+    Map<String, dynamic> tasks(int count) => <String, dynamic>{
+          'tasks': <dynamic>[for (int i = 0; i < count; i++) <String, dynamic>{'id': 't$i'}],
+        };
+
+    test('leave the last one, whole', () async {
+      cache.setScope('u1');
+      await Future.wait(<Future<void>>[
+        for (final int count in <int>[4000, 1, 2000, 2]) cache.write('/tasks', tasks(count)),
+      ]);
+
+      final ResponseCache fresh = ResponseCache(directory: dir)..setScope('u1');
+      expect(await fresh.read('/tasks'), tasks(2));
+      expect(dir.listSync(), hasLength(1));
+    });
+
+    test('belong to whoever was signed in when they were asked for', () async {
+      cache.setScope('u1');
+      final Future<void> written = cache.write('/tasks', tasks(3));
+      cache.setScope('u2');
+      await written;
+
+      final ResponseCache fresh = ResponseCache(directory: dir)..setScope('u2');
+      expect(await fresh.read('/tasks'), isNull);
+    });
+
+    test('do not outlive clearing', () async {
+      cache.setScope('u1');
+      for (int i = 0; i < 20; i++) {
+        unawaited(cache.write('/goals/$i/tasks', tasks(500)));
+      }
+      await cache.clear();
+      await cache.idle;
+
+      expect(dir.listSync(), isEmpty);
+    });
   });
 }

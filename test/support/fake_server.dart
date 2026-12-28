@@ -1,0 +1,314 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:focusflow_mobile/core/offline/write_queue_store.dart';
+import 'package:focusflow_mobile/core/response_cache.dart';
+import 'package:focusflow_mobile/core/token_storage.dart';
+import 'package:focusflow_mobile/providers/auth_provider.dart';
+import 'package:focusflow_mobile/providers/providers.dart';
+import 'package:focusflow_mobile/providers/server_pull.dart';
+import 'package:focusflow_mobile/providers/write_queue_provider.dart';
+
+typedef Row = Map<String, dynamic>;
+
+/// What `GET /sync` calls each collection, and what it calls one row of it.
+const Map<String, String> _types = <String, String>{
+  'tasks': 'task',
+  'lists': 'list',
+  'tags': 'tag',
+  'habits': 'habit',
+  'goals': 'goal',
+  'savedFilters': 'savedFilter',
+  'focusSessions': 'focusSession',
+};
+
+/// A backend small enough to read, on a real socket.
+///
+/// It keeps rows, and answers the list endpoints and `GET /sync` the way the real
+/// one does (syncService.ts in the web repo). Everything on this side of the wire
+/// is then the app's own code: client, disk copies and write queue included.
+///
+/// The access token IS the account id, so two accounts can share one server.
+class FakeServer {
+  FakeServer._(this._http);
+
+  static Future<FakeServer> start() async {
+    final FakeServer server =
+        FakeServer._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
+    server._http.listen((HttpRequest r) => unawaited(server._serve(r)));
+    addTearDown(() {
+      for (final Completer<void> gate in server._gates) {
+        if (!gate.isCompleted) gate.complete();
+      }
+      return server._http.close(force: true);
+    });
+    return server;
+  }
+
+  final HttpServer _http;
+  String get base => 'http://127.0.0.1:${_http.port}';
+
+  /// Every request that got through, e.g. `GET /sync?since=…`.
+  final List<String> asked = <String>[];
+
+  /// False: requests go unanswered, as on a train.
+  bool reachable = true;
+
+  /// Paths that go unanswered while the rest gets through.
+  final Set<String> cut = <String>{};
+
+  /// Answer `GET /sync` with this status instead, when set.
+  int? syncFailsWith;
+
+  final Map<String, Completer<void>> _held = <String, Completer<void>>{};
+  final List<Completer<void>> _gates = <Completer<void>>[];
+  final Map<String, Map<String, List<Row>>> _rows = <String, Map<String, List<Row>>>{};
+  final Map<String, List<Row>> _tombstones = <String, List<Row>>{};
+
+  // A clock of its own, a second later at every write, so that no two versions
+  // are ever the same.
+  DateTime _clock = DateTime.utc(2026, 12, 27, 9);
+  String _tick() => (_clock = _clock.add(const Duration(seconds: 1))).toIso8601String();
+  int _made = 0;
+
+  List<Row> rows(String collection, {String account = 'u1'}) =>
+      (_rows[account] ??= <String, List<Row>>{})[collection] ??= <Row>[];
+
+  Row? row(String collection, String id, {String account = 'u1'}) => rows(collection, account: account)
+      .where((Row r) => r['id'] == id)
+      .firstOrNull;
+
+  /// Write a row, as somebody using the web would.
+  void put(String collection, Row row, {String account = 'u1'}) {
+    final List<Row> all = rows(collection, account: account);
+    final Row next = <String, dynamic>{'updatedAt': _tick(), ...row};
+    final int i = all.indexWhere((Row r) => r['id'] == row['id']);
+    if (i < 0) {
+      all.add(next);
+    } else {
+      all[i] = <String, dynamic>{...all[i], ...next};
+    }
+  }
+
+  /// Delete one, leaving the mark that `GET /sync` reports.
+  void remove(String collection, String id, {String account = 'u1'}) {
+    rows(collection, account: account).removeWhere((Row r) => r['id'] == id);
+    (_tombstones[account] ??= <Row>[]).add(<String, dynamic>{
+      'entityType': _types[collection],
+      'entityId': id,
+      'deletedAt': _tick(),
+    });
+  }
+
+  /// Hold back the answer to the next request for [path] until the returned
+  /// function is called. The rows are read at once, so the answer is as old as the
+  /// question; later requests for the same path overtake it.
+  void Function() hold(String path) {
+    final Completer<void> gate = _held[path] = Completer<void>();
+    _gates.add(gate);
+    return gate.complete;
+  }
+
+  Future<void> _serve(HttpRequest r) async {
+    final String sent = await utf8.decoder.bind(r).join();
+    final String path = r.uri.path.replaceFirst('/api/v1', '');
+    if (!reachable || cut.contains(path)) return _hangUp(r);
+
+    asked.add(<String>[
+      '${r.method} $path',
+      if (r.uri.hasQuery) Uri.decodeQueryComponent(r.uri.query),
+    ].join('?'));
+    final (int, Object?) answer = _answer(
+      (r.headers.value('authorization') ?? '').replaceFirst('Bearer ', ''),
+      r.method,
+      path,
+      r.uri.queryParameters,
+      sent.isEmpty ? <String, dynamic>{} : jsonDecode(sent) as Row,
+    );
+
+    await _held.remove(path)?.future;
+    if (!reachable) return _hangUp(r);
+    r.response
+      ..statusCode = answer.$1
+      ..headers.contentType = ContentType.json
+      ..write(jsonEncode(answer.$2));
+    await r.response.close();
+  }
+
+  Future<void> _hangUp(HttpRequest r) async =>
+      (await r.response.detachSocket(writeHeaders: false)).destroy();
+
+  (int, Object?) _answer(
+      String account, String method, String path, Map<String, String> query, Row body) {
+    final List<String> parts = path.split('/').skip(1).toList();
+    final String collection = parts.first == 'saved-filters' ? 'savedFilters' : parts.first;
+
+    if (path == '/auth/login') {
+      final String id = body['email'] as String;
+      return (200, <String, dynamic>{
+        'user': <String, dynamic>{'id': id, 'email': id},
+        'accessToken': id,
+        'refreshToken': id,
+      });
+    }
+    if (path == '/auth/me') {
+      return (200, <String, dynamic>{'user': <String, dynamic>{'id': account, 'email': account}});
+    }
+    if (path == '/reminders/due') return (200, <String, dynamic>{'reminders': <dynamic>[]});
+    if (path == '/sync') {
+      return syncFailsWith == null
+          ? (200, _changesSince(account, query['since']))
+          : (syncFailsWith!, <String, dynamic>{'error': 'no'});
+    }
+    if (!_types.containsKey(collection)) return (404, <String, dynamic>{'error': 'no such page'});
+    if (method == 'GET') {
+      return (200, <String, dynamic>{collection: rows(collection, account: account).toList()});
+    }
+
+    // The answer to a write leaves out what the server works out for a list only.
+    Row written(String id) => <String, dynamic>{
+          _types[collection]!: <String, dynamic>{...row(collection, id, account: account)!}
+            ..removeWhere((String k, _) =>
+                const <String>['stats', 'progress', 'taskTotal', 'taskCompleted'].contains(k)),
+        };
+    if (method == 'POST' && parts.length == 1) {
+      final String id = 'new${++_made}';
+      put(collection, <String, dynamic>{...body, 'id': id}, account: account);
+      return (201, written(id));
+    }
+
+    final Row? existing = row(collection, parts[1], account: account);
+    if (existing == null) return (404, <String, dynamic>{'error': 'Not found'});
+    if (method == 'DELETE') {
+      remove(collection, parts[1], account: account);
+      // Off the tasks that had it, WITHOUT counting them as changed: a label
+      // deleted from a phone (`touchTasks` in tagService.ts), and up to v0.2.0 a
+      // list or a goal too.
+      for (final Row task in rows('tasks', account: account)) {
+        (task['tags'] as List<dynamic>?)?.removeWhere((dynamic t) => (t as Row)['id'] == parts[1]);
+        if (task['listId'] == parts[1]) task['listId'] = null;
+        if (task['goalId'] == parts[1]) task['goalId'] = null;
+      }
+      return (200, <String, dynamic>{'success': true});
+    }
+    // POST /habits/:id/archive, /goals/:id/status and /tasks/:id/complete.
+    if (parts.length > 2) {
+      final bool ticked = parts[2] == 'complete';
+      put(
+        collection,
+        <String, dynamic>{...body, 'id': parts[1], if (ticked) 'status': 'completed'},
+        account: account,
+      );
+      return (200, ticked ? written(parts[1]) : <String, dynamic>{'success': true});
+    }
+    // PATCH /tasks/:id
+    final Object? expected = body['expectedUpdatedAt'];
+    if (expected != null && (existing['updatedAt'] as String).compareTo(expected as String) > 0) {
+      return (409, <String, dynamic>{'error': 'This task was changed somewhere else'});
+    }
+    put(collection, <String, dynamic>{...body, 'id': parts[1]}, account: account);
+    return (200, written(parts[1]));
+  }
+
+  Row _changesSince(String account, String? since) {
+    bool isNew(Row r, String field) =>
+        since == null || (r[field] as String).compareTo(since) >= 0;
+    return <String, dynamic>{
+      'serverTime': _tick(),
+      'full': since == null,
+      'changed': <String, dynamic>{
+        for (final String c in _types.keys)
+          c: rows(c, account: account).where((Row r) => isNew(r, 'updatedAt')).toList(),
+      },
+      'deleted': since == null
+          ? <Row>[]
+          : (_tombstones[account] ?? <Row>[]).where((Row r) => isNew(r, 'deletedAt')).toList(),
+    };
+  }
+}
+
+class _Keystore implements TokenStorage {
+  _Keystore(this._base, String account)
+      : _access = account,
+        _user = account;
+
+  final String _base;
+  String? _access;
+  String? _user;
+
+  @override
+  Future<String?> getBaseUrl() async => _base;
+  @override
+  Future<String?> getAccessToken() async => _access;
+  @override
+  Future<String?> getRefreshToken() async => _access;
+  @override
+  Future<String?> getUserId() async => _user;
+  @override
+  Future<void> setUserId(String id) async => _user = id;
+  @override
+  Future<void> saveTokens({required String access, required String refresh}) async =>
+      _access = access;
+  @override
+  Future<void> clearTokens() async => _access = null;
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+/// The app without its screens.
+class App {
+  App._(this._container, this._copies, this._queue);
+
+  /// Signed in as [account], talking to [server], keeping its files in [disk].
+  /// Opening it again on the same folder is a restart.
+  static Future<App> open(FakeServer server, Directory disk, {String account = 'u1'}) async {
+    final ResponseCache copies = ResponseCache(directory: disk);
+    final WriteQueueStore queue = WriteQueueStore(directory: disk);
+    final ProviderContainer container = ProviderContainer(overrides: <Override>[
+      tokenStorageProvider.overrideWithValue(_Keystore(server.base, account)),
+      responseCacheProvider.overrideWithValue(copies),
+      writeQueueStoreProvider.overrideWithValue(queue),
+    ]);
+    final App app = App._(container, copies, queue);
+    addTearDown(app.close);
+    await until(() => app.read(authControllerProvider).isAuthenticated, 'the app to sign in');
+    return app;
+  }
+
+  final ProviderContainer _container;
+  final ResponseCache _copies;
+  final WriteQueueStore _queue;
+  bool _open = true;
+
+  T read<T>(ProviderListenable<T> provider) => _container.read(provider);
+
+  Future<void> close() async {
+    if (!_open) return;
+    _open = false;
+    // Joins a pull that is still running, which reads providers to the end.
+    await read(serverPullProvider).pull();
+    _container.dispose();
+    _copies.setScope(null); // an answer still on its way is not stored any more
+    await _copies.idle;
+    await _queue.idle;
+  }
+}
+
+/// A folder for the app's files.
+Future<Directory> emptyDisk() async {
+  final Directory disk = await Directory.systemTemp.createTemp('focusflow_');
+  addTearDown(() => disk.delete(recursive: true));
+  return disk;
+}
+
+/// Wait for something that real sockets and real files will get round to.
+Future<void> until(bool Function() done, String what) async {
+  final Stopwatch waited = Stopwatch()..start();
+  while (!done()) {
+    if (waited.elapsed > const Duration(seconds: 5)) fail('gave up waiting for $what');
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+}

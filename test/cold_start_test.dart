@@ -12,6 +12,7 @@ import 'package:focusflow_mobile/core/token_storage.dart';
 import 'package:focusflow_mobile/features/auth/login_screen.dart';
 import 'package:focusflow_mobile/features/shell/home_shell.dart';
 import 'package:focusflow_mobile/providers/providers.dart';
+import 'package:focusflow_mobile/providers/tasks_provider.dart';
 import 'package:focusflow_mobile/providers/write_queue_provider.dart';
 
 /// Which server the first requests of a launch go to.
@@ -30,6 +31,9 @@ class _LateKeystore implements TokenStorage {
   final String? token;
   final Completer<void> ready = Completer<void>();
 
+  /// True: it cannot say who is signed in just now.
+  bool locked = false;
+
   @override
   Future<String?> getBaseUrl() async {
     await ready.future;
@@ -40,7 +44,7 @@ class _LateKeystore implements TokenStorage {
   Future<String?> getAccessToken() async => token;
 
   @override
-  Future<String?> getUserId() async => token == null ? null : 'u1';
+  Future<String?> getUserId() async => token == null || locked ? null : 'u1';
 
   @override
   Future<void> setUserId(String id) async {}
@@ -76,7 +80,11 @@ class _RecordingClient extends ApiClient {
   final List<String> sent;
 
   @override
-  Future<dynamic> getJson(String path, {Map<String, dynamic>? query}) async {
+  Future<dynamic> getJson(
+    String path, {
+    Map<String, dynamic>? query,
+    bool keepCopy = true,
+  }) async {
     sent.add('$_apiBase$path');
     await Future<void>.delayed(Duration(milliseconds: path == '/tasks' ? 300 : 50));
     return <String, dynamic>{
@@ -187,6 +195,100 @@ void main() {
     expect(find.text('Call the bank'), findsOneWidget);
     expect(find.text('Buy milk'), findsOneWidget);
     expect(find.text('Water the plants'), findsOneWidget);
+  });
+
+  group('back in front', () {
+    late _LateKeystore keystore;
+
+    Future<void> open(WidgetTester tester) async {
+      keystore = _LateKeystore(token: 'bearer');
+      await launch(tester, keystore);
+      keystore.ready.complete();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      sent.clear();
+    }
+
+    Future<void> go(WidgetTester tester, List<AppLifecycleState> through) async {
+      for (final AppLifecycleState state in <AppLifecycleState>[...through, AppLifecycleState.resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    const List<AppLifecycleState> away = <AppLifecycleState>[
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+    ];
+
+    testWidgets('it asks what changed, and shows it', (WidgetTester tester) async {
+      await open(tester);
+      expect(find.text('Bank'), findsOneWidget);
+      await go(tester, away);
+
+      expect(sent, contains('$_saved/api/v1/sync'));
+      expect(sent, isNot(contains('$_saved/api/v1/tasks')));
+      expect(find.text('Call the bank'), findsOneWidget);
+    });
+
+    testWidgets('it sends what could not be sent before', (WidgetTester tester) async {
+      await open(tester);
+      keystore.locked = true;
+      unawaited(ProviderScope.containerOf(tester.element(find.byType(HomeShell)))
+          .read(tasksControllerProvider.notifier)
+          .update('t2', <String, dynamic>{'title': 'Call the bank'}));
+      await tester.pump(const Duration(seconds: 1));
+      expect(sent, isEmpty);
+      keystore.locked = false;
+      await go(tester, <AppLifecycleState>[AppLifecycleState.inactive]);
+
+      expect(sent, contains('$_saved/api/v1/tasks/t2'));
+    });
+
+    testWidgets('it does not when only a dialog passed over it', (WidgetTester tester) async {
+      await open(tester);
+      await go(tester, <AppLifecycleState>[AppLifecycleState.inactive]);
+
+      expect(sent, isEmpty);
+    });
+
+    for (final (String tab, String path) in <(String, String)>[
+      ('Habits', '/habits'),
+      ('Goals', '/goals'),
+      ('Stats', '/analytics'),
+    ]) {
+      testWidgets('$tab loads again: the server works those out', (WidgetTester tester) async {
+        await open(tester);
+        await tester.tap(find.text(tab).last);
+        await tester.pump(const Duration(seconds: 1));
+        sent.clear();
+        await go(tester, away);
+
+        expect(sent, containsAll(<String>['$_saved/api/v1/sync', '$_saved/api/v1$path']));
+      });
+    }
+  });
+
+  testWidgets('going back to the tasks asks for everything in the drawer again',
+      (WidgetTester tester) async {
+    final _LateKeystore keystore = _LateKeystore(token: 'bearer');
+    await launch(tester, keystore);
+    keystore.ready.complete();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('Goals').last);
+    await tester.pump(const Duration(seconds: 1));
+    sent.clear();
+    await tester.tap(find.text('Tasks').last);
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(sent, containsAll(<String>[
+      for (final String path in <String>['tasks', 'lists', 'tags', 'saved-filters'])
+        '$_saved/api/v1/$path',
+    ]));
   });
 
   testWidgets('asks for no tasks while nobody is signed in', (WidgetTester tester) async {

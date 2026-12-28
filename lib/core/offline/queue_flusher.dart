@@ -96,15 +96,16 @@ class QueueFlusher {
     required void Function(QueueDoc doc, String? inFlightOpId, FlushState state,
             bool recoveredFromCorruption)
         onChanged,
-    required void Function(OpKind kind, OpEntity entity, Map<String, dynamic> row)
-        onServerRow,
+    required void Function(QueuedOp op, String id, Map<String, dynamic>? row) onSent,
+    required String? Function(Map<String, dynamic> task) versionUnder,
     required void Function(Set<OpEntity> touched) onDrained,
     int Function() nowMs = _realNow,
   })  : _store = store,
         _transport = transport,
         _currentUserId = currentUserId,
         _onChanged = onChanged,
-        _onServerRow = onServerRow,
+        _onSent = onSent,
+        _versionUnder = versionUnder,
         _onDrained = onDrained,
         _nowMs = nowMs;
 
@@ -114,8 +115,11 @@ class QueueFlusher {
   final void Function(QueueDoc doc, String? inFlightOpId, FlushState state,
           bool recoveredFromCorruption)
       _onChanged;
-  final void Function(OpKind kind, OpEntity entity, Map<String, dynamic> row)
-      _onServerRow;
+  final void Function(QueuedOp op, String id, Map<String, dynamic>? row) _onSent;
+
+  /// The version of a task that the one the server has just answered with was made
+  /// from, or null when something else about it is new as well.
+  final String? Function(Map<String, dynamic> task) _versionUnder;
   final void Function(Set<OpEntity> touched) _onDrained;
   final int Function() _nowMs;
 
@@ -143,6 +147,20 @@ class QueueFlusher {
   /// list created offline showing its local id until the user changed tabs.
   final Set<OpEntity> _touched = <OpEntity>{};
 
+  /// Versions of a task that this device has replaced, each with the version that
+  /// came of it, by `id version`.
+  ///
+  /// The server takes an edit only on the version it was based on, so once it has
+  /// taken ours, nobody else came in between: anything else based on the old
+  /// version may go out as based on the new one. Without this, the second of two
+  /// edits made offline was refused as "changed somewhere else" — by the first.
+  final Map<String, String> _replaced = <String, String>{};
+
+  /// Whose queue is in [_doc]. Null while nobody is signed in, and while the
+  /// file is still being read.
+  String? _account;
+  String? get account => _account;
+
   FlushState get state => _state;
   QueueDoc get doc => _doc;
   int get pendingCount => _doc.ops.length;
@@ -169,8 +187,17 @@ class QueueFlusher {
   Future<void> setScope(String? userId) async {
     _timer?.cancel();
     _timer = null;
-    _store.setScope(userId);
     _pausedAuth = false;
+    if (userId != null && userId == _account) {
+      // A launch asks twice: for the stored id, and again once the server has
+      // confirmed it. Reading the file a second time could bring back a change
+      // that was sent in between.
+      kick();
+      return;
+    }
+    _account = null;
+    _replaced.clear();
+    _store.setScope(userId);
     if (userId == null) {
       _doc = const QueueDoc();
       _inFlightOpId = null;
@@ -178,7 +205,10 @@ class QueueFlusher {
       _emit();
       return;
     }
-    _doc = await _store.load();
+    final QueueDoc doc = await _store.load();
+    if (_store.scope != userId) return; // somebody else by now
+    _doc = doc;
+    _account = userId;
     _emit();
     kick();
   }
@@ -200,6 +230,13 @@ class QueueFlusher {
   void kick() {
     if (_disposed) return;
     unawaited(flush());
+  }
+
+  /// Something got through to the server. A wait that was only for want of a
+  /// signal is over — it can be five minutes by now, and until then the app would
+  /// say "offline" while showing fresh data. One the server asked for is not.
+  void networkIsBack() {
+    unawaited(flush(force: _state == FlushState.pausedOffline));
   }
 
   void dispose() {
@@ -237,7 +274,7 @@ class QueueFlusher {
             hasRetryAfter: res.retryAfterSeconds != null,
           ) ==
           OpOutcome.succeeded) {
-        _emitServerRow(op, res);
+        _emitSent(op, res);
         return (outcome: SubmitOutcome.sent, response: res.body);
       }
       throw ApiException(
@@ -249,9 +286,11 @@ class QueueFlusher {
 
     if (_doc.ops.length >= kMaxPending) throw const QueueFullException();
 
-    final bool hadWork = _doc.ops.isNotEmpty || _timer != null;
+    // Not "or a timer is running": one is left behind when "Retry now" does not
+    // wait for it, and the next write would be called deferred for no reason.
+    final bool hadWork = _doc.ops.isNotEmpty;
     final int seq = _doc.seq + 1;
-    final QueuedOp staged = op.copyWith(seq: seq);
+    final QueuedOp staged = _rebased(op.copyWith(seq: seq));
 
     List<QueuedOp> ops = <QueuedOp>[..._doc.ops, staged];
 
@@ -633,27 +672,55 @@ class QueueFlusher {
       }
     }
 
+    _noteReplaced(head, res);
+    _offlineStreak = 0;
+    _touched.add(head.entity);
+    // Shown before it is saved, and in one go: with another write still under way,
+    // the end of that one would show the op gone while its list knew nothing yet,
+    // and a deleted row came back for a moment. Were the app to stop right here,
+    // the op is still in the file, to be sent again under the same key.
+    _doc = _doc.copyWith(ops: remaining.map(_rebased).toList(), idMap: idMap);
+    _emit();
+    _emitSent(head, res);
     // ONE write commits both "the op is gone" and "its server id is known".
     // Split across two, a crash between them would strand every dependent op
     // pointing at a local id that resolves to nothing.
-    await _commit(_doc.copyWith(ops: remaining, idMap: idMap));
-    _offlineStreak = 0;
-    _touched.add(head.entity);
-    _emitServerRow(head, res);
+    await _commit(_doc);
   }
 
-  /// Route an acked response to whichever controller owns that entity.
+  void _noteReplaced(QueuedOp op, TransportResult res) {
+    final Object? row = res.body?['task'];
+    if (row is! Map) return;
+    // An edit names the version it was made on. Ticking a task off does not.
+    final Object? version =
+        op.body?[kPreconditionKey] ?? _versionUnder(Map<String, dynamic>.from(row));
+    final DateTime? before = DateTime.tryParse('$version');
+    final DateTime? after = DateTime.tryParse('${row['updatedAt']}');
+    // Only ever forwards, so that following the chain has an end.
+    if (before == null || after == null || !after.isAfter(before)) return;
+    _replaced['${op.target} $version'] = after.toUtc().toIso8601String();
+  }
+
+  /// [op] as based on the newest version this device itself has made of what it
+  /// was based on. See [_replaced].
+  QueuedOp _rebased(QueuedOp op) {
+    final Object? basedOn = op.body?[kPreconditionKey];
+    Object? version = basedOn;
+    while (_replaced.containsKey('${op.target} $version')) {
+      version = _replaced['${op.target} $version'];
+    }
+    if (version == basedOn) return op;
+    return op.copyWith(body: <String, dynamic>{...op.body!, kPreconditionKey: version});
+  }
+
+  /// Say what became of [op], with the row the server answered with, if any.
   ///
   /// The envelope key differs per entity (`{task: …}`, `{list: …}`), so this
   /// reads the one belonging to the op that was sent. Reading only `task` — as
   /// it did while tasks were the only entity — silently dropped a list create's
   /// response, and the drawer never learned the row's real id from the queue.
-  ///
-  /// The KIND goes out as well as the entity, because two ops on one entity can
-  /// return genuinely different things: `POST /habits` answers with a raw row
-  /// that must not be folded, while `POST /habits/:id/checkin` answers with a
-  /// fully scored one that must be.
-  void _emitServerRow(QueuedOp op, TransportResult res) {
+  void _emitSent(QueuedOp op, TransportResult res) {
+    if (_disposed) return;
     final String envelope = switch (op.entity) {
       OpEntity.task => 'task',
       OpEntity.list => 'list',
@@ -662,9 +729,11 @@ class QueueFlusher {
       OpEntity.habit => 'habit',
     };
     final Object? row = res.body?[envelope];
-    if (row is Map) {
-      _onServerRow(op.kind, op.entity, Map<String, dynamic>.from(row));
-    }
+    _onSent(
+      op,
+      _doc.idMap[op.target] ?? op.target,
+      row is Map ? Map<String, dynamic>.from(row) : null,
+    );
   }
 
   /// Charge an attempt. Returns true if the op is still pending, false if the
@@ -850,8 +919,12 @@ class QueueFlusher {
   /// saved" — the one message that is certainly false in that moment.
   bool get recoveredFromCorruption => _store.corruptDetected;
 
-  void _emit() =>
-      _onChanged(_doc, _inFlightOpId, _state, _store.corruptDetected);
+  void _emit() {
+    // Replaced by one for another server while an answer was on its way. The
+    // screens follow that one now.
+    if (_disposed) return;
+    _onChanged(_doc, _inFlightOpId, _state, _store.corruptDetected);
+  }
 
   void _arm(Duration d) {
     if (_disposed) return;

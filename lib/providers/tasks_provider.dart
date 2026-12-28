@@ -1,154 +1,78 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/offline/queue_flusher.dart';
 import '../core/offline/queue_op.dart';
-import '../data/task_repository.dart';
 import '../models/task.dart';
 import 'providers.dart';
+import 'server_list_controller.dart';
 import 'write_queue_provider.dart';
 
-/// Holds exactly what `GET /tasks` last returned — SERVER TRUTH, nothing else.
-///
-/// Pending writes are folded on top downstream, in `allTasksProvider`. Keeping
-/// them out of here is what makes a refresh landing mid-write harmless: it
-/// replaces the layer UNDER the overlay, so it cannot erase an optimistic row.
-/// It also makes rollback free — a failed op leaves the queue, the overlay is
-/// recomputed, and nothing has to remember a snapshot to restore.
-class TasksController extends StateNotifier<AsyncValue<List<Task>>> {
-  TasksController(this._ref) : super(const AsyncValue.loading()) {
-    load();
+/// The tasks the server knows. Every task reader watches `allTasksProvider`,
+/// which folds the pending writes on top.
+class TasksController extends ServerListController<Task> {
+  TasksController(super.ref);
+
+  QueueFlusher get _queue => ref.read(queueFlusherProvider);
+
+  @override
+  Future<List<Task>> fetch() => ref.read(taskRepositoryProvider).list();
+  @override
+  Future<void> saveCopy(List<Task> rows) => ref.read(taskRepositoryProvider).saveCopy(rows);
+  @override
+  Task parse(Map<String, dynamic> row) => Task.fromJson(row);
+  @override
+  String idOf(Task row) => row.id;
+
+  /// Subtasks go with their parent: the server deletes them in the same breath.
+  @override
+  bool goesWith(Task row, Set<String> deletedIds) =>
+      super.goesWith(row, deletedIds) || deletedIds.contains(row.parentTaskId);
+
+  @override
+  bool isOlder(Task row, Task held) {
+    final DateTime? a = row.updatedAt;
+    final DateTime? b = held.updatedAt;
+    return a != null && b != null && a.isBefore(b);
   }
 
-  final Ref _ref;
-  TaskRepository get _repo => _ref.read(taskRepositoryProvider);
-  QueueFlusher get _queue => _ref.read(queueFlusherProvider);
-  List<Task> get _current => state.valueOrNull ?? const <Task>[];
-
-  /// Bumped by every refresh AND every server write. A list response is only
-  /// applied if no newer one happened while it was in flight.
+  /// Labels, lists and goals that no longer exist, taken off every task here.
   ///
-  /// Without this, tapping the Tasks tab fires a fire-and-forget GET; ticking a
-  /// task off before it lands meant the stale snapshot overwrote the result, the
-  /// checkbox popped back to unchecked, and tapping again completed the task a
-  /// SECOND time — rolling a recurring task two occurrences forward and
-  /// double-incrementing recurrence.completedCount on the server.
-  int _gen = 0;
-
-  /// Changes that landed before the first list did. See [_fold].
-  final List<void Function(List<Task> list)> _waiting =
-      <void Function(List<Task> list)>[];
-
-  Future<void> load() async {
-    state = const AsyncValue.loading();
-    await refresh();
-  }
-
-  Future<void> refresh() async {
-    final int gen = ++_gen;
-    try {
-      final List<Task> tasks = await _repo.list();
-      if (gen != _gen) return; // superseded
-      for (final void Function(List<Task> list) change in _waiting) {
-        change(tasks);
+  /// The server has done the same, but not always counted it as a change to those
+  /// tasks (a label deleted from a phone; up to v0.2.0 anything), so they will not
+  /// come along by themselves. Left on, a label came back to life the next time one
+  /// of them was saved, and a task in a deleted list was in no list at all.
+  Future<bool> forget(Set<String> ids) async {
+    if (ids.isEmpty) return true;
+    return fold((List<Task> rows) {
+      for (final (int i, Task t) in rows.indexed.toList()) {
+        if (ids.contains(t.listId) ||
+            ids.contains(t.goalId) ||
+            t.tags.any((Tag tag) => ids.contains(tag.id))) {
+          rows[i] = t.without(ids);
+        }
       }
-      _waiting.clear();
-      state = AsyncValue.data(tasks);
-    } catch (e, st) {
-      if (gen != _gen) return;
-      // Keep whatever list we already had: replacing it with a bare error state
-      // collapsed `_current` to [], so a subsequent create looked like it had
-      // wiped every task.
-      state = state.hasValue
-          ? AsyncValue<List<Task>>.error(e, st).copyWithPrevious(state)
-          : AsyncValue.error(e, st);
-    }
-  }
-
-  /// Apply [change] to the list, or to the first one that arrives.
-  ///
-  /// An app opened with unsent changes sends them while its list is still on the
-  /// way. A row folded in at that point would pass for the whole list, and the
-  /// real one would be dropped as superseded when it landed. So the change waits
-  /// and goes on top of whichever list comes — also the copy on disk, served when
-  /// the signal drops, which is from before the write.
-  void _fold(void Function(List<Task> list) change) {
-    if (!state.hasValue) {
-      _waiting.add(change);
-      return;
-    }
-    final List<Task> list = <Task>[..._current];
-    change(list);
-    _gen++;
-    state = AsyncValue.data(list);
-  }
-
-  /// Put [t] in [list], unless a later version of it is already there: a change
-  /// that waited, or an answer that was slow, can be older than what we hold.
-  static void _put(List<Task> list, Task t) {
-    final int i = list.indexWhere((Task x) => x.id == t.id);
-    if (i < 0) {
-      list.add(t);
-      return;
-    }
-    final DateTime? held = list[i].updatedAt;
-    final DateTime? incoming = t.updatedAt;
-    if (held != null && incoming != null && incoming.isBefore(held)) return;
-    list[i] = t;
-  }
-
-  /// Fold one authoritative task into server truth.
-  ///
-  /// Called by the flusher the instant an op is acked, in the same turn that op
-  /// leaves the queue — so the row is never missing from both layers at once.
-  void upsertFromServer(Map<String, dynamic> json) {
-    final Task t = Task.fromJson(json);
-    _fold((List<Task> list) => _put(list, t));
-  }
-
-  /// Merge one delta-sync batch into server truth.
-  ///
-  /// `full` means the server sent everything (no cursor), so the list is
-  /// REPLACED; otherwise rows are upserted by id and the tombstoned ones
-  /// removed. Either way this writes the layer UNDER the overlay, so a pending
-  /// write cannot be erased by it.
-  void applyServerDelta(
-    List<Map<String, dynamic>> rows,
-    Set<String> deletedIds, {
-    required bool full,
-  }) {
-    if (full) {
-      _gen++;
-      _waiting.clear();
-      state = AsyncValue.data(rows.map(Task.fromJson).toList());
-      return;
-    }
-    if (rows.isEmpty && deletedIds.isEmpty) return;
-
-    final List<Task> changed = rows.map(Task.fromJson).toList();
-    _fold((List<Task> list) {
-      for (final Task t in changed) {
-        _put(list, t);
-      }
-      list.removeWhere((Task t) =>
-          deletedIds.contains(t.id) ||
-          (t.parentTaskId != null && deletedIds.contains(t.parentTaskId)));
     });
   }
 
-  /// The version an edit is based on, or null if we have never seen the row.
-  ///
-  /// A LOCAL id has no server version yet, so there is nothing to check against
-  /// and sending one would be meaningless.
-  String? _versionOf(String id) {
-    if (isLocalId(id)) return null;
-    for (final Task t in _current) {
-      if (t.id == id) return t.updatedAt?.toUtc().toIso8601String();
-    }
-    return null;
+  /// The version of a task that [row] was made from, if all that is new about it is
+  /// whether it is done. Null when there is more: somebody else was there first, or
+  /// a repeating task has moved on to its next date.
+  String? versionUnder(Map<String, dynamic> row) {
+    final Task after = parse(row);
+    final Task? before = held.where((Task t) => t.id == after.id).firstOrNull;
+    if (before == null || _butForStatus(before) != _butForStatus(after)) return null;
+    return before.updatedAt?.toUtc().toIso8601String();
   }
 
+  static String _butForStatus(Task t) => jsonEncode(t.toJson()
+    ..remove('status')
+    ..remove('completedAt')
+    ..remove('updatedAt'));
+
   String _titleOf(String id) {
-    for (final Task t in _current) {
+    for (final Task t in held) {
       if (t.id == id) return t.title;
     }
     return '';
@@ -196,22 +120,22 @@ class TasksController extends StateNotifier<AsyncValue<List<Task>>> {
     return (await _queue.submit(op)).outcome;
   }
 
-  Future<SubmitOutcome> update(String id, Map<String, dynamic> body) async {
-    // The version this edit was based on. The server 409s if the row moved on
-    // since — a conflict that only became worth reporting once an edit could sit
-    // in a queue for days rather than milliseconds.
-    final String? seenVersion = _versionOf(id);
-    final Map<String, dynamic> withPrecondition = seenVersion == null
-        ? body
-        : <String, dynamic>{...body, 'expectedUpdatedAt': seenVersion};
-
+  /// [basedOn] is the version that was on screen when the edit STARTED. The
+  /// server 409s if the row moved on since. Not the version held now: the list
+  /// is brought up to date under an open form too, and an edit that claimed to
+  /// know that version would silently undo it.
+  ///
+  /// Leave it out for a change that carries nothing but itself, like unticking.
+  Future<SubmitOutcome> update(String id, Map<String, dynamic> body, {DateTime? basedOn}) async {
     final QueuedOp op = QueuedOp(
       id: newOpId(),
       seq: 0,
       kind: OpKind.updateTask,
       target: id,
       deps: _depsFor(id, body),
-      body: withPrecondition,
+      body: basedOn == null
+          ? body
+          : <String, dynamic>{...body, kPreconditionKey: basedOn.toUtc().toIso8601String()},
       // No key: PATCH /tasks/:id does not opt into idempotency and does not need
       // to. Every field is an absolute assignment, tags and reminders are full
       // replacements, and completedAt is `existing ?? now` — so replaying the
@@ -261,14 +185,7 @@ class TasksController extends StateNotifier<AsyncValue<List<Task>>> {
       summary: summaryFor(OpKind.deleteTask, null, _titleOf(id)),
       createdAtMs: _now,
     );
-    final SubmitOutcome outcome = (await _queue.submit(op)).outcome;
-    if (outcome == SubmitOutcome.sent) {
-      // The server cascades subtasks and the row is genuinely gone, so drop it
-      // from server truth now rather than waiting for the next refresh.
-      _fold((List<Task> list) =>
-          list.removeWhere((Task t) => t.id == id || t.parentTaskId == id));
-    }
-    return outcome;
+    return (await _queue.submit(op)).outcome;
   }
 }
 

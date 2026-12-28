@@ -127,7 +127,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           'tags': _tags,
           'reminders': _reminders.map(Dates.utcIso).toList(),
           'recurrence': _recurrence,
-        });
+        }, basedOn: widget.task!.updatedAt);
       } else {
         outcome = await ctrl.create({
           'title': title,

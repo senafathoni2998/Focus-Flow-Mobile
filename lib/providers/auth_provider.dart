@@ -10,6 +10,7 @@ import 'goals_provider.dart';
 import 'habits_provider.dart';
 import 'lists_provider.dart';
 import 'providers.dart';
+import 'saved_filters_provider.dart';
 import 'tags_provider.dart';
 import 'tasks_provider.dart';
 import 'write_queue_provider.dart';
@@ -105,6 +106,7 @@ class AuthController extends StateNotifier<AuthState> {
     _ref.invalidate(tagsControllerProvider);
     _ref.invalidate(habitsControllerProvider);
     _ref.invalidate(goalsControllerProvider);
+    _ref.invalidate(savedFiltersControllerProvider);
     _ref.invalidate(dashboardControllerProvider);
     _ref.invalidate(taskFilterProvider);
   }

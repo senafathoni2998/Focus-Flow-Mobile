@@ -278,6 +278,11 @@ class QueuedOp {
   /// that IS gone, behind a Retry button that could never succeed.
   bool get isDelete => isDeleteKind(kind);
 
+  /// Whether the row is off its list once this is sent. Archiving does that too:
+  /// `GET /goals` and `GET /habits` leave those out.
+  bool get removes =>
+      isDelete || body?['archived'] == true || body?['status'] == 'archived';
+
   String get method => switch (kind) {
         OpKind.createTask ||
         OpKind.completeTask ||
@@ -306,6 +311,7 @@ class QueuedOp {
     /// Only the flusher sets this, when it assigns the op its FIFO position at
     /// enqueue. Nothing else may ever renumber an op.
     int? seq,
+    Map<String, dynamic>? body,
     int? attempts,
     int? serverAttempts,
     int? pendingAttempts,
@@ -323,7 +329,7 @@ class QueuedOp {
       target: target,
       assigns: assigns,
       deps: deps,
-      body: body,
+      body: body ?? this.body,
       key: key ?? this.key,
       summary: summary,
       createdAtMs: createdAtMs,

@@ -2,113 +2,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/offline/queue_flusher.dart';
 import '../core/offline/queue_op.dart';
-import '../data/list_repository.dart';
 import '../models/task_list.dart';
 import 'providers.dart';
+import 'server_list_controller.dart';
 import 'write_queue_provider.dart';
 
-/// Holds exactly what `GET /lists` last returned — SERVER TRUTH, nothing else.
-/// Pending creates and deletes are folded on top in [allListsProvider].
-class ListsController extends StateNotifier<AsyncValue<List<TaskList>>> {
-  ListsController(this._ref) : super(const AsyncValue.loading()) {
-    load();
-  }
+/// The lists the server knows. Pending creates and deletes are folded on top in
+/// [allListsProvider].
+class ListsController extends ServerListController<TaskList> {
+  ListsController(super.ref);
 
-  final Ref _ref;
-  ListRepository get _repo => _ref.read(listRepositoryProvider);
-  QueueFlusher get _queue => _ref.read(queueFlusherProvider);
-  List<TaskList> get _current => state.valueOrNull ?? const [];
+  QueueFlusher get _queue => ref.read(queueFlusherProvider);
 
-  /// Bumped by every refresh AND every server write, so a list response is only
-  /// applied if nothing newer happened while it was in flight.
-  ///
-  /// TasksController has carried this from the start; lists did not, and once
-  /// the queue began acking rows into `upsertFromServer` the gap became real: a
-  /// GET /lists fired on the Tasks tab could land AFTER an acked create and
-  /// overwrite it, dropping a list the user had just made back out of the
-  /// drawer until the next refresh.
-  int _gen = 0;
-
-  Future<void> load() async {
-    state = const AsyncValue.loading();
-    await refresh();
-  }
-
-  Future<void> refresh() async {
-    final int gen = ++_gen;
-    try {
-      final List<TaskList> fetched = await _repo.list();
-      if (gen != _gen) return; // superseded
-      state = AsyncValue.data(fetched);
-    } catch (e, st) {
-      if (gen != _gen) return;
-      // Keep the cached list alongside the error. Replacing it outright collapsed
-      // the collection to [], so a mutation whose follow-up refresh failed (a POST
-      // that succeeded, then a Wi-Fi -> LTE handover) blanked the whole screen and
-      // read as "save failed" — inviting a duplicate.
-      state = state.hasValue
-          ? AsyncValue<List<TaskList>>.error(e, st).copyWithPrevious(state)
-          : AsyncValue.error(e, st);
-    }
-  }
-
-  /// Like [refresh] but RETHROWS, so a mutation's caller can surface the failure
-  /// instead of it being swallowed into the state and the mutation looking fine.
-  Future<void> reload() async {
-    final int gen = ++_gen;
-    final List<TaskList> fetched = await _repo.list();
-    if (gen != _gen) return;
-    state = AsyncValue.data(fetched);
-  }
-
-  /// Fold one authoritative list row into server truth, in the same turn the op
-  /// leaves the queue — so the row is never missing from both layers at once.
-  void upsertFromServer(Map<String, dynamic> json) {
-    final l = TaskList.fromJson(json);
-    final list = [..._current];
-    final i = list.indexWhere((x) => x.id == l.id);
-    if (i >= 0) {
-      list[i] = l;
-    } else {
-      list.add(l);
-    }
-    _gen++;
-    state = AsyncValue.data(list);
-  }
-
-  /// Merge one delta-sync batch into server truth. See the note on the task
-  /// equivalent — same rules, same reason it sits under the overlay.
-  void applyServerDelta(
-    List<Map<String, dynamic>> rows,
-    Set<String> deletedIds, {
-    required bool full,
-  }) {
-    if (full) {
-      _gen++;
-      state = AsyncValue.data(rows.map(TaskList.fromJson).toList());
-      return;
-    }
-    if (rows.isEmpty && deletedIds.isEmpty) return;
-
-    final list = [..._current];
-    for (final row in rows) {
-      final l = TaskList.fromJson(row);
-      final i = list.indexWhere((x) => x.id == l.id);
-      if (i >= 0) {
-        list[i] = l;
-      } else {
-        list.add(l);
-      }
-    }
-    if (deletedIds.isNotEmpty) {
-      list.removeWhere((l) => deletedIds.contains(l.id));
-    }
-    _gen++;
-    state = AsyncValue.data(list);
-  }
+  @override
+  Future<List<TaskList>> fetch() => ref.read(listRepositoryProvider).list();
+  @override
+  Future<void> saveCopy(List<TaskList> rows) => ref.read(listRepositoryProvider).saveCopy(rows);
+  @override
+  TaskList parse(Map<String, dynamic> row) => TaskList.fromJson(row);
+  @override
+  String idOf(TaskList row) => row.id;
 
   String _nameOf(String id) {
-    for (final l in _current) {
+    for (final l in held) {
       if (l.id == id) return l.name;
     }
     return '';
@@ -145,8 +61,8 @@ class ListsController extends StateNotifier<AsyncValue<List<TaskList>>> {
   /// F7. Kept because the endpoint exists; queueing it would build an offline
   /// path for something the UI cannot do online either.
   Future<void> update(String id, {String? name, String? color}) async {
-    final l = await _repo.update(id, name: name, color: color);
-    state = AsyncValue.data([for (final x in _current) if (x.id == id) l else x]);
+    final l = await ref.read(listRepositoryProvider).update(id, name: name, color: color);
+    upsertFromServer(l.toJson());
   }
 
   Future<SubmitOutcome> delete(String id) async {
@@ -161,12 +77,7 @@ class ListsController extends StateNotifier<AsyncValue<List<TaskList>>> {
       summary: summaryFor(OpKind.deleteList, null, _nameOf(id)),
       createdAtMs: DateTime.now().millisecondsSinceEpoch,
     );
-    final outcome = (await _queue.submit(op)).outcome;
-    if (outcome == SubmitOutcome.sent) {
-      _gen++;
-      state = AsyncValue.data(_current.where((l) => l.id != id).toList());
-    }
-    return outcome;
+    return (await _queue.submit(op)).outcome;
   }
 }
 

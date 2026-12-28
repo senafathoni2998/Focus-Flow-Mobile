@@ -50,7 +50,7 @@ class AuthGate extends ConsumerWidget {
       case AuthStatus.unknown:
         return const _Splash();
       case AuthStatus.authenticated:
-        return const QueueLifecycle(child: HomeShell());
+        return const HomeShell();
       case AuthStatus.unauthenticated:
         return const LoginScreen();
     }

@@ -1,7 +1,7 @@
 name: CI
 
-# Analyze and test every pull request and every push to main, so a tag is not
-# the first place the suite runs. The release workflow repeats both steps on
+# Analyze, test and build every pull request and every push to main, so a tag is
+# not the first place any of it happens. The release workflow repeats it on
 # purpose: a tag can be pushed from a branch nothing reviewed.
 on:
   pull_request:
@@ -28,3 +28,11 @@ jobs:
       - run: flutter test
         env:
           TZ: America/New_York
+      # Neither of those looks at the Kotlin, the manifest or Gradle, so without
+      # this a release would be the first to build them. A debug build is enough
+      # for that. Java as in the release workflow.
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: flutter build apk --debug

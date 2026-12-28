@@ -119,26 +119,21 @@ live under `com/focusflow/mobile/`; the manifest refers to them relatively (`.Ma
 `.FocusFlowWidgetProvider`) and the widget uses `context.packageName` at runtime, so nothing
 had a copy of the old id to leave stale.
 
-**F6b. Cleartext is narrowed by build type, not removed — because TLS does not exist yet.** ⚠️
-`android:usesCleartextTraffic="true"` permitted plain http to EVERY host on the internet
-for the sake of one LAN backend. It is now a network security config: debug and profile
-stay permissive (a dev build follows you between networks and its address changes with the
-wifi), **release denies cleartext** except loopback and `10.0.2.2`, the emulator's alias for
-its host — which is also the app's built-in default, so a release build on an emulator still
-works out of the box.
+**F6b. Cleartext is NOT narrowed by build type — the network security config does not reach dart:io.** ⚠️
+`android:usesCleartextTraffic="true"` was replaced by a per-build-type network security config
+(release: loopback and `10.0.2.2` only) in the belief that it narrowed WHERE a shipped build can
+send a bearer token. Verified on a device 2026-09-06: a release build carrying that config still
+sent the login POST and bearer-token GETs over plain http to a host the config forbids. Android
+enforces `cleartextTrafficPermitted` in its own HTTP stack and WebView only; Dio uses `dart:io`
+sockets, and Flutter's Dart-side mirror of the policy was reverted in 2.2. The config files stay
+as belt-and-braces for platform components the app does not use; they are not a control, and
+nothing needs adding to them to self-host over http.
 
-*Be clear about what this is not.* A bearer token on plain http is readable by anyone on the
-same network no matter which hosts are allowed. This narrows WHERE a shipped build can send
-one; it does not protect it in transit. **Only terminating TLS in front of the backend does**,
-and until that happens the tracked task stays open. Settings now says so on the Server URL row
-rather than leaving it in a README nobody re-reads.
-
-*The awkward consequence, stated rather than hidden:* the normal self-hosted case — a release
-APK against `http://192.168.x.x:3000` — now needs that host added to
-`android/app/src/main/res/xml/network_security_config.xml`. Android matches hostnames and IP
-literals, never CIDR, so "my LAN" cannot be expressed, and the platform decides before the app
-starts — which is why this is a build-time decision even though the server URL is a runtime
-setting. Debug builds are unaffected.
+*What is still true, and is now the whole story:* a bearer token on plain http is readable by
+anyone on the same network. **Only terminating TLS in front of the backend protects it**, and
+until that happens the tracked task stays open. Settings says so on the Server URL row,
+`docs/PRIVACY.md` no longer claims a release-build refusal, and the Data safety answer to
+"encrypted in transit" is No.
 
 **F6c. The API client does not follow redirects.** ✅
 `/api/v1/*` is a JSON API that never legitimately redirects. Following one meant anything that
@@ -194,7 +189,8 @@ Supporting rules, each preventing something specific:
   Never mutating what we stored makes that unreachable rather than unlikely.
 - **Transport failures consume no retry budget**, only a widening delay. A fortnight at sea
   must not dead-letter a valid task. 5xx and 409 have separate bounded budgets; 409's exists
-  because `idempotency.ts` has no TTL and never releases a key stranded in `pending`.
+  because a server killed mid-request strands its key in `pending`. `idempotency.ts` hands such
+  a key to a retry after two minutes, but a server older than that never releases it.
 - **A fresh idempotency key is minted on 422 only.** For 400/403/404 the server already
   released the key, so reuse is legal and keeps the lost-response protection.
 - **Nothing is ever auto-discarded.** Failures land in Settings → Unsent changes with the
@@ -265,18 +261,18 @@ Supporting rules, each preventing something specific:
   row" path and silently discards the user's work. An unknown version makes it set the whole
   file aside instead.
 
-## Not in this version (scoped out; all are additive later)
+## Originally scoped out — all since shipped except where noted
 
-- **R1. Reminder delivery / local notifications.** ⚠️ The API (`/reminders/due`,
-  `/reminders/dispatch`) and the Dart repository exist, but the app doesn't yet poll and
-  raise device notifications. *Recommendation (next):* add `flutter_local_notifications`
-  + a foreground poller (mirrors the web's in-app dispatcher). Background delivery would
-  need Web Push/FCM.
-- **R2. Focus / Pomodoro timer UI.** Endpoints (`/sessions*`) exist; no timer screen yet.
-- **R3. Calendar & Matrix task views.** Mobile ships the **list** view + smart-list
-  horizons; the web's calendar/Eisenhower-matrix views aren't ported yet.
-- **R4. Saved filters, AI assistant/chat, multi-provider AI settings.** Web-only for now.
-- **R5. Home-screen widgets / deep links / share-to-app.** Future.
+- **R1. Reminder delivery / local notifications.** ✅ Shipped: `lib/providers/reminder_poller.dart`
+  polls `/reminders/due` in the foreground and raises them via `flutter_local_notifications`.
+  Background delivery, with the app closed, would still need Web Push/FCM.
+- **R2. Focus / Pomodoro timer UI.** ✅ Shipped: `lib/features/focus/focus_screen.dart`.
+- **R3. Calendar & Matrix task views.** ✅ Shipped: `lib/features/tasks/calendar_view.dart`,
+  `lib/features/tasks/matrix_view.dart`, beside the list view and smart-list horizons.
+- **R4. Saved filters and the AI assistant/chat.** ✅ Shipped (`lib/providers/saved_filters_provider.dart`,
+  `lib/features/chat/`). Multi-provider AI settings remain web-only.
+- **R5. Home-screen widget and share-to-app.** ✅ Shipped (`FocusFlowWidgetProvider`, `ACTION_SEND`
+  text/plain). Deep links remain future.
 
 ---
 
@@ -288,7 +284,6 @@ Supporting rules, each preventing something specific:
 - **O2 (❓):** Offline-first (F4) — want it?
 - **O3 (❓):** Public-internet exposure → add auth rate-limiting (B5) and consider HTTPS
   termination + shorter access-token TTL.
-- **O4 (❓):** Reminder notifications (R1) — worth doing next? (My recommendation: yes.)
 
 If you don't respond to the ❓ items, the ✅ defaults above stand and the app is fully
 usable as built.

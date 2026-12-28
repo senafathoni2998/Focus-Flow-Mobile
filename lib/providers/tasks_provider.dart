@@ -22,7 +22,7 @@ class TasksController extends StateNotifier<AsyncValue<List<Task>>> {
   final Ref _ref;
   TaskRepository get _repo => _ref.read(taskRepositoryProvider);
   QueueFlusher get _queue => _ref.read(queueFlusherProvider);
-  List<Task> get _current => state.value ?? const <Task>[];
+  List<Task> get _current => state.valueOrNull ?? const <Task>[];
 
   /// Bumped by every refresh AND every server write. A list response is only
   /// applied if no newer one happened while it was in flight.
@@ -34,6 +34,10 @@ class TasksController extends StateNotifier<AsyncValue<List<Task>>> {
   /// double-incrementing recurrence.completedCount on the server.
   int _gen = 0;
 
+  /// Changes that landed before the first list did. See [_fold].
+  final List<void Function(List<Task> list)> _waiting =
+      <void Function(List<Task> list)>[];
+
   Future<void> load() async {
     state = const AsyncValue.loading();
     await refresh();
@@ -44,6 +48,10 @@ class TasksController extends StateNotifier<AsyncValue<List<Task>>> {
     try {
       final List<Task> tasks = await _repo.list();
       if (gen != _gen) return; // superseded
+      for (final void Function(List<Task> list) change in _waiting) {
+        change(tasks);
+      }
+      _waiting.clear();
       state = AsyncValue.data(tasks);
     } catch (e, st) {
       if (gen != _gen) return;
@@ -56,21 +64,45 @@ class TasksController extends StateNotifier<AsyncValue<List<Task>>> {
     }
   }
 
+  /// Apply [change] to the list, or to the first one that arrives.
+  ///
+  /// An app opened with unsent changes sends them while its list is still on the
+  /// way. A row folded in at that point would pass for the whole list, and the
+  /// real one would be dropped as superseded when it landed. So the change waits
+  /// and goes on top of whichever list comes — also the copy on disk, served when
+  /// the signal drops, which is from before the write.
+  void _fold(void Function(List<Task> list) change) {
+    if (!state.hasValue) {
+      _waiting.add(change);
+      return;
+    }
+    final List<Task> list = <Task>[..._current];
+    change(list);
+    _gen++;
+    state = AsyncValue.data(list);
+  }
+
+  /// Put [t] in [list], unless a later version of it is already there: a change
+  /// that waited, or an answer that was slow, can be older than what we hold.
+  static void _put(List<Task> list, Task t) {
+    final int i = list.indexWhere((Task x) => x.id == t.id);
+    if (i < 0) {
+      list.add(t);
+      return;
+    }
+    final DateTime? held = list[i].updatedAt;
+    final DateTime? incoming = t.updatedAt;
+    if (held != null && incoming != null && incoming.isBefore(held)) return;
+    list[i] = t;
+  }
+
   /// Fold one authoritative task into server truth.
   ///
   /// Called by the flusher the instant an op is acked, in the same turn that op
   /// leaves the queue — so the row is never missing from both layers at once.
   void upsertFromServer(Map<String, dynamic> json) {
     final Task t = Task.fromJson(json);
-    final List<Task> list = <Task>[..._current];
-    final int i = list.indexWhere((Task x) => x.id == t.id);
-    if (i >= 0) {
-      list[i] = t;
-    } else {
-      list.add(t);
-    }
-    _gen++;
-    state = AsyncValue.data(list);
+    _fold((List<Task> list) => _put(list, t));
   }
 
   /// Merge one delta-sync batch into server truth.
@@ -86,28 +118,21 @@ class TasksController extends StateNotifier<AsyncValue<List<Task>>> {
   }) {
     if (full) {
       _gen++;
+      _waiting.clear();
       state = AsyncValue.data(rows.map(Task.fromJson).toList());
       return;
     }
     if (rows.isEmpty && deletedIds.isEmpty) return;
 
-    final List<Task> list = <Task>[..._current];
-    for (final Map<String, dynamic> row in rows) {
-      final Task t = Task.fromJson(row);
-      final int i = list.indexWhere((Task x) => x.id == t.id);
-      if (i >= 0) {
-        list[i] = t;
-      } else {
-        list.add(t);
+    final List<Task> changed = rows.map(Task.fromJson).toList();
+    _fold((List<Task> list) {
+      for (final Task t in changed) {
+        _put(list, t);
       }
-    }
-    if (deletedIds.isNotEmpty) {
       list.removeWhere((Task t) =>
           deletedIds.contains(t.id) ||
           (t.parentTaskId != null && deletedIds.contains(t.parentTaskId)));
-    }
-    _gen++;
-    state = AsyncValue.data(list);
+    });
   }
 
   /// The version an edit is based on, or null if we have never seen the row.
@@ -240,10 +265,8 @@ class TasksController extends StateNotifier<AsyncValue<List<Task>>> {
     if (outcome == SubmitOutcome.sent) {
       // The server cascades subtasks and the row is genuinely gone, so drop it
       // from server truth now rather than waiting for the next refresh.
-      _gen++;
-      state = AsyncValue.data(_current
-          .where((Task t) => t.id != id && t.parentTaskId != id)
-          .toList());
+      _fold((List<Task> list) =>
+          list.removeWhere((Task t) => t.id == id || t.parentTaskId == id));
     }
     return outcome;
   }

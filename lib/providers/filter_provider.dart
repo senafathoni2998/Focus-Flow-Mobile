@@ -73,7 +73,7 @@ int _cmpNullableDate(DateTime? a, DateTime? b) {
 /// dead-lettered — they would watch their own typing disappear with no
 /// explanation. It stays, badged, until they decide what to do with it.
 final allTasksProvider = Provider<List<Task>>((ref) {
-  final server = ref.watch(tasksControllerProvider).value ?? const <Task>[];
+  final server = ref.watch(tasksControllerProvider).valueOrNull ?? const <Task>[];
   final pending = ref.watch(pendingOpsProvider);
   final dead = ref.watch(deadOpsProvider);
   final idMap = ref.watch(queueIdMapProvider);
@@ -84,7 +84,7 @@ final allTasksProvider = Provider<List<Task>>((ref) {
 /// Server truth for lists with pending creates and deletes folded on top.
 /// Every list reader watches this, never `listsControllerProvider` directly.
 final allListsProvider = Provider<List<TaskList>>((ref) {
-  final server = ref.watch(listsControllerProvider).value ?? const <TaskList>[];
+  final server = ref.watch(listsControllerProvider).valueOrNull ?? const <TaskList>[];
   final pending = ref.watch(pendingOpsProvider);
   final dead = ref.watch(deadOpsProvider);
   final idMap = ref.watch(queueIdMapProvider);
@@ -107,7 +107,7 @@ final selectedListIdProvider = Provider<String?>((ref) {
 /// Server truth for goals with pending writes folded on top. Every goal reader
 /// watches this, never `goalsControllerProvider` directly.
 final allGoalsProvider = Provider<List<Goal>>((ref) {
-  final server = ref.watch(goalsControllerProvider).value ?? const <Goal>[];
+  final server = ref.watch(goalsControllerProvider).valueOrNull ?? const <Goal>[];
   final pending = ref.watch(pendingOpsProvider);
   final dead = ref.watch(deadOpsProvider);
   final idMap = ref.watch(queueIdMapProvider);
@@ -118,7 +118,7 @@ final allGoalsProvider = Provider<List<Goal>>((ref) {
 /// Server truth for habits with pending writes folded on top. Every habit reader
 /// watches this, never `habitsControllerProvider` directly.
 final allHabitsProvider = Provider<List<Habit>>((ref) {
-  final server = ref.watch(habitsControllerProvider).value ?? const <Habit>[];
+  final server = ref.watch(habitsControllerProvider).valueOrNull ?? const <Habit>[];
   final pending = ref.watch(pendingOpsProvider);
   final dead = ref.watch(deadOpsProvider);
   final idMap = ref.watch(queueIdMapProvider);

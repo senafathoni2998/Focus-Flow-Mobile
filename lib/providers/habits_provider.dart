@@ -18,7 +18,7 @@ class HabitsController extends StateNotifier<AsyncValue<List<Habit>>> {
   final Ref _ref;
   HabitRepository get _repo => _ref.read(habitRepositoryProvider);
   QueueFlusher get _queue => _ref.read(queueFlusherProvider);
-  List<Habit> get _current => state.value ?? const <Habit>[];
+  List<Habit> get _current => state.valueOrNull ?? const <Habit>[];
 
   /// The same staleness guard TasksController and GoalsController carry: a slow
   /// GET landing after an acked write would otherwise drop a habit just made.

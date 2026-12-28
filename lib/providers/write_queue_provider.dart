@@ -42,7 +42,8 @@ final queueCorruptedProvider = StateProvider<bool>((ref) => false);
 final droppedDeadProvider = StateProvider<int>((ref) => 0);
 
 final queueFlusherProvider = Provider<QueueFlusher>((ref) {
-  final QueueFlusher flusher = QueueFlusher(
+  late final QueueFlusher flusher;
+  flusher = QueueFlusher(
     store: ref.watch(writeQueueStoreProvider),
     transport: ApiClientTransport(ref.watch(apiClientProvider)),
     // Read at call time, not captured: the whole point is to notice that the
@@ -111,7 +112,7 @@ final queueFlusherProvider = Provider<QueueFlusher>((ref) {
       // task can mint tags the drawer has never seen. Asking "what changed since
       // the cursor" covers all of that in a single round trip and returns the
       // deletions too, which no list endpoint can express.
-      unawaited(_reconcileAfterDrain(ref, touched));
+      unawaited(_reconcileAfterDrain(ref, flusher, touched));
     },
   );
   ref.onDispose(flusher.dispose);
@@ -123,8 +124,12 @@ final queueFlusherProvider = Provider<QueueFlusher>((ref) {
 /// Falls back to the old per-entity refreshes if the delta fails, because a
 /// failed reconcile must not leave the screen showing values the queue only
 /// guessed at — a stale full refresh is better than a confident wrong one.
-Future<void> _reconcileAfterDrain(Ref ref, Set<OpEntity> touched) async {
-  final QueueFlusher flusher = ref.read(queueFlusherProvider);
+///
+/// Takes the flusher rather than reading its provider: [ref] IS that provider's,
+/// and Riverpod refuses a provider that reads itself. Only in debug builds, so
+/// this whole step was missing there and nowhere else.
+Future<void> _reconcileAfterDrain(
+    Ref ref, QueueFlusher flusher, Set<OpEntity> touched) async {
   try {
     final SyncDelta delta =
         await ref.read(syncRepositoryProvider).since(flusher.syncCursor);

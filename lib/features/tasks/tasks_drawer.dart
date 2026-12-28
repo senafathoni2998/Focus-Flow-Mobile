@@ -23,7 +23,7 @@ class TasksDrawer extends ConsumerWidget {
     final filter = ref.watch(taskFilterProvider);
     final counts = ref.watch(horizonCountsProvider);
     final lists = ref.watch(allListsProvider);
-    final tags = ref.watch(tagsControllerProvider).value ?? const [];
+    final tags = ref.watch(tagsControllerProvider).valueOrNull ?? const [];
     final user = ref.watch(authControllerProvider).user;
 
     void setFilter(TaskFilter f) {

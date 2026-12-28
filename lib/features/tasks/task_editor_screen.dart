@@ -109,6 +109,9 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
       showError(context, 'Title is required');
       return;
     }
+    // A tag typed but not confirmed with the plus button is still on the screen,
+    // so it is part of what is being saved.
+    _addTag(_tagInput.text);
     setState(() => _saving = true);
     final ctrl = ref.read(tasksControllerProvider.notifier);
     try {
@@ -170,7 +173,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   Widget build(BuildContext context) {
     final lists = ref.watch(allListsProvider);
     final goals = ref.watch(allGoalsProvider);
-    final knownTags = ref.watch(tagsControllerProvider).value ?? const [];
+    final knownTags = ref.watch(tagsControllerProvider).valueOrNull ?? const [];
     final suggestions = knownTags.where((t) => !_tags.contains(t.name)).take(8).toList();
 
     return Scaffold(

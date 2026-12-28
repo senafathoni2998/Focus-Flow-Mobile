@@ -11,7 +11,7 @@ class TagsController extends StateNotifier<AsyncValue<List<Tag>>> {
 
   final Ref _ref;
   TagRepository get _repo => _ref.read(tagRepositoryProvider);
-  List<Tag> get _current => state.value ?? const [];
+  List<Tag> get _current => state.valueOrNull ?? const [];
 
   Future<void> load() async {
     state = const AsyncValue.loading();

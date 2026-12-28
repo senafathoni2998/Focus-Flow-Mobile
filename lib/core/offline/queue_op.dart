@@ -116,11 +116,12 @@ const int kServerBudget = 8;
 /// 409 attempts before giving up.
 ///
 /// This is separate from [kServerBudget] because it guards a different failure:
-/// `idempotency.ts` has no TTL and never releases a key left in `pending`, so a
-/// server process killed between claiming the key and finalising it strands that
-/// key forever. Without a bounded budget the queue would 409 until the battery
-/// died. After this many we dead-letter with the honest wording — we genuinely
-/// do not know whether it was saved.
+/// a server process killed between claiming the key and finalising it leaves the
+/// key `pending` with nobody working on it. `idempotency.ts` hands such a key to
+/// the next retry after two minutes and says how long to wait in `Retry-After`,
+/// but a server older than that never releases it. Without a bounded budget the
+/// queue would 409 until the battery died. After this many we dead-letter with
+/// the honest wording — we genuinely do not know whether it was saved.
 const int kPendingBudget = 6;
 
 /// Refuse new ops past this depth rather than growing without bound. Refusing at
@@ -589,7 +590,7 @@ OpOutcome classify({
 
   // 409 MEANS TWO DIFFERENT THINGS AND ONLY ONE IS RETRYABLE.
   //
-  // `idempotency.ts` answers 409 with `Retry-After: 1` when a request under this
+  // `idempotency.ts` answers 409 with a `Retry-After` when a request under this
   // key is still in flight — genuinely transient, worth waiting for. Every OTHER
   // 409 in the API is a permanent conflict that no amount of retrying can fix:
   // a tag or saved-view name already taken, an email already registered, a

@@ -143,6 +143,14 @@ void main() {
   tearDown(() async {
     flusher.dispose();
     await pump();
+    // dispose() neither awaits nor cancels a commit already in flight, so the
+    // last flush can still be writing into `dir` here. Deleting under it raced
+    // roughly one run in twenty into PathNotFoundException — a red CI run with
+    // no code change behind it. Wait for the chain, then once more for anything
+    // its completion queued.
+    await store.idle;
+    await pump();
+    await store.idle;
     if (await dir.exists()) await dir.delete(recursive: true);
   });
 
@@ -246,8 +254,8 @@ void main() {
   });
 
   test('409 has its own budget and reuses the key every time', () async {
-    // idempotency.ts never releases a key stranded in `pending`, so without a
-    // bound this would 409 until the phone died.
+    // A server from before the two-minute takeover never releases a key stranded
+    // in `pending`, so without a bound this would 409 until the phone died.
     flusher = build(<TransportResult>[http(409, retryAfter: 1)]);
     await flusher.submit(mkOp('a', assigns: 'local_a'));
     for (int i = 0; i < kPendingBudget + 2; i++) {

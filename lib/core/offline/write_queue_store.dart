@@ -239,6 +239,13 @@ class WriteQueueStore {
   }
 
   Future<void> _writeChain = Future<void>.value();
+
+  /// Completes when every save requested so far has reached the disk, or
+  /// failed. Tests await it before deleting the directory a save may still be
+  /// writing into; nothing in production needs it, because a save interrupted
+  /// mid-write is already covered by write-then-rename. Never throws: the
+  /// chain swallows its own errors.
+  Future<void> get idle => _writeChain;
   int _tmpCounter = 0;
 
   Future<void> _writeOnce(QueueDoc doc) async {

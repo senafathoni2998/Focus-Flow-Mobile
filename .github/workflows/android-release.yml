@@ -12,10 +12,19 @@ on:
   workflow_dispatch:
     inputs:
       track:
-        description: "Play track to upload to"
+        description: "Play track (alpha = Closed testing; beta = Open testing, public on Google Play)"
         type: choice
         default: internal
         options: [internal, alpha, beta]
+      release_status:
+        description: "completed = live to that track's testers; draft = needs a Console click (the only status a Draft app accepts)"
+        type: choice
+        default: completed
+        options: [completed, draft]
+      changes_not_sent_for_review:
+        description: "Tick only when Play answers 'Changes cannot be sent for review automatically'"
+        type: boolean
+        default: false
 
 env:
   FLUTTER_VERSION: "3.44.8"
@@ -25,23 +34,36 @@ env:
   # seen, and the hand-built first upload is versionCode 1 — the offset keeps CI
   # permanently above it. Re-running a failed run keeps its run number, so a
   # re-run after a successful upload is rejected rather than duplicated. Safe.
+  #
+  # The run number is counted per workflow FILE: renaming or re-creating this
+  # file restarts it at 1. If that ever happens, raise VERSION_CODE_OFFSET above
+  # the last versionCode Play accepted before the next tag.
   VERSION_CODE_OFFSET: 100
 
 permissions:
   contents: read
 
+# Two tags in one push would race Play's single open edit; queue them instead.
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Every action is pinned to a commit, not a tag. The last one receives the
+      # Play publishing credential, and a moving tag means an upstream compromise
+      # — or an upstream regression, which that action has shipped before —
+      # reaches this account. Dependabot (.github/dependabot.yml) proposes bumps.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
@@ -62,10 +84,19 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          # An unset secret arrives as an EMPTY string, not as a failure — and so
+          # does an Environment secret, because this job declares no
+          # `environment:`. Decoding an empty string writes a 0-byte keystore;
+          # storeFile is never blank, so the Gradle helper cannot catch that one,
+          # and the build would run to its last task before dying on the file.
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is empty — set it as a Repository secret (not an Environment secret)"; exit 1
+          fi
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/upload-keystore.jks
+          test -s android/upload-keystore.jks || { echo "::error::decoded keystore is empty"; exit 1; }
           # Relative storeFile resolves beside key.properties (rootProject.file in
-          # build.gradle.kts). An unset secret expands to EMPTY, not to a missing
-          # line — the Gradle helper fails fast naming the field in that case.
+          # build.gradle.kts). The three text secrets ARE caught if blank: the
+          # keystoreProperty() helper in build.gradle.kts rejects them by name.
           cat > android/key.properties <<EOF
           storeFile=upload-keystore.jks
           storePassword=$ANDROID_KEYSTORE_PASSWORD
@@ -82,6 +113,10 @@ jobs:
           else
             name="$(sed -n 's/^version: *\([0-9][0-9.]*\).*/\1/p' pubspec.yaml)"
           fi
+          # Play accepts any string as versionName, an empty one included, so the
+          # `v*` trigger alone is not enough: insist on vMAJOR.MINOR.PATCH.
+          [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.]+)?$ ]] \
+            || { echo "::error::unusable versionName '$name' — tag as vMAJOR.MINOR.PATCH"; exit 1; }
           code=$(( VERSION_CODE_OFFSET + GITHUB_RUN_NUMBER ))
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "code=$code" >> "$GITHUB_OUTPUT"
@@ -93,31 +128,58 @@ jobs:
           --build-name="${{ steps.v.outputs.name }}"
           --build-number="${{ steps.v.outputs.code }}"
 
+      # Nothing after the build needs the key, and the upload step below is
+      # third-party code. Runs even when the build failed.
+      - name: Shred the signing material
+        if: always()
+        run: rm -f android/upload-keystore.jks android/key.properties
+
       # The gradle fallback signs with the debug key when key.properties is
       # absent, so a bundle that "built fine" can still be one Play refuses.
       # Checked on the artifact, never inferred from the config. Bundles carry a
       # JAR signature, which is what jarsigner reads.
+      #
+      # The report goes to a file and is grepped there. Piping it straight into
+      # `grep -q` looked simpler and was wrong: grep exits on its first match,
+      # the writer dies of SIGPIPE, and under `pipefail` the test reads false —
+      # a debug-signed bundle passed four runs in five, and a correctly signed
+      # one was sometimes rejected as unsigned. Counting matches reads it all.
       - name: Refuse a debug-signed bundle
         run: |
           set -euo pipefail
-          out="$(jarsigner -verify -verbose -certs build/app/outputs/bundle/release/app-release.aab)"
-          echo "$out" | grep -q "jar verified" || { echo "::error::bundle is not signed at all"; exit 1; }
-          if echo "$out" | grep -q "CN=Android Debug"; then
-            echo "::error::bundle is DEBUG-signed — the upload key was not applied"; exit 1
+          report="$RUNNER_TEMP/jarsigner.txt"
+          jarsigner -verify -verbose -certs build/app/outputs/bundle/release/app-release.aab > "$report" \
+            || { cat "$report"; echo "::error::jarsigner could not verify the bundle"; exit 1; }
+          grep -q "jar verified" "$report" || { echo "::error::bundle is not signed at all"; exit 1; }
+          hits="$(grep -c "CN=Android Debug" "$report" || true)"
+          if [ "$hits" -gt 0 ]; then
+            echo "::error::bundle is DEBUG-signed — the upload key was not applied ($hits hits)"; exit 1
           fi
-          echo "$out" | grep -m1 -E "CN=" || true
+          grep -m1 -E "CN=" "$report" || true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: app-release-${{ steps.v.outputs.code }}
           path: build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
+          # "Re-run failed jobs" after a Play-step failure uploads the same name
+          # again; without this it dies here with a 409 instead of reaching Play.
+          overwrite: true
+
+      # The upload action reports a missing credential as "Unknown error
+      # occurred." Name it instead.
+      - name: Refuse to upload without Play credentials
+        env:
+          SA: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          [ -n "$SA" ] || { echo "::error::PLAY_SERVICE_ACCOUNT_JSON is empty — Repository secret, docs/RELEASE.md step 6"; exit 1; }
 
       - name: Upload to Google Play
-        uses: r0adkll/upload-google-play@v1
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: ${{ env.PACKAGE_NAME }}
           releaseFiles: build/app/outputs/bundle/release/app-release.aab
           track: ${{ inputs.track || 'internal' }}
-          status: completed
+          status: ${{ inputs.release_status || 'completed' }}
+          changesNotSentForReview: ${{ inputs.changes_not_sent_for_review || 'false' }}

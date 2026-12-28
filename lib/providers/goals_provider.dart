@@ -15,7 +15,7 @@ class GoalsController extends StateNotifier<AsyncValue<List<Goal>>> {
   final Ref _ref;
   GoalRepository get _repo => _ref.read(goalRepositoryProvider);
   QueueFlusher get _queue => _ref.read(queueFlusherProvider);
-  List<Goal> get _current => state.value ?? const <Goal>[];
+  List<Goal> get _current => state.valueOrNull ?? const <Goal>[];
 
   /// The same staleness guard TasksController carries: a slow GET landing after
   /// an acked write would otherwise drop a goal the user just made.

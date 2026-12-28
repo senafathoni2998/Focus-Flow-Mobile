@@ -1,0 +1,8 @@
+# The workflows pin every action to a commit SHA. This is what proposes moving
+# those pins, so a pin never silently becomes "the version nobody looked at".
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly

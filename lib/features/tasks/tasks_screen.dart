@@ -46,11 +46,12 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       }
       return 'Tag';
     }
-    if (f.listId == 'inbox') return 'Inbox';
-    if (f.listId != null) {
+    final listId = ref.watch(selectedListIdProvider);
+    if (listId == 'inbox') return 'Inbox';
+    if (listId != null) {
       final lists = ref.watch(allListsProvider);
       for (final l in lists) {
-        if (l.id == f.listId) return l.name;
+        if (l.id == listId) return l.name;
       }
       return 'List';
     }

@@ -47,6 +47,24 @@ class GatedTransport implements QueueTransport {
   }
 }
 
+/// Keeps a row for every key it is sent a create under, as the real server does,
+/// whatever becomes of its answer.
+class KeepsRows implements QueueTransport {
+  final Map<String, String> rows = <String, String>{}; // key -> id
+  final List<String> asked = <String>[];
+
+  /// What arrives instead of the answer, while set.
+  TransportResult? instead;
+
+  @override
+  Future<TransportResult> send(ResolvedOp op) async {
+    asked.add('${op.method} ${op.path}');
+    if (op.path == '/tasks') rows.putIfAbsent(op.key!, () => 'srv${rows.length + 1}');
+    if (op.method == 'DELETE') rows.removeWhere((_, String id) => op.path.endsWith(id));
+    return instead ?? ok(id: rows[op.key] ?? 'srv1');
+  }
+}
+
 TransportResult ok({int status = 201, String id = 'srv1'}) => TransportResult(
       status: status,
       hadResponse: true,
@@ -73,6 +91,7 @@ QueuedOp mkOp(
   List<String> deps = const <String>[],
   Map<String, dynamic>? body,
   String? key,
+  int createdAtMs = 0,
 }) =>
     QueuedOp(
       id: id,
@@ -87,7 +106,7 @@ QueuedOp mkOp(
               ? 'key_$id${'0' * 8}'
               : null),
       summary: '$kind $id',
-      createdAtMs: 0,
+      createdAtMs: createdAtMs,
     );
 
 /// Let every already-scheduled microtask and zero-duration future run.
@@ -142,13 +161,13 @@ void main() {
   int now = 1000000;
   String? uid = 'u1';
 
-  QueueFlusher build(List<TransportResult> script) {
+  QueueFlusher build(List<TransportResult> script, {QueueTransport? via}) {
     transport = FakeTransport(script);
     serverTasks = <Map<String, dynamic>>[];
     drained = 0;
     return QueueFlusher(
       store: store,
-      transport: transport,
+      transport: via ?? transport,
       currentUserId: () async => uid,
       onChanged: (QueueDoc _, String? __, FlushState ___, bool ____) {},
       onSent: (QueuedOp _, String __, Map<String, dynamic>? row) {
@@ -895,5 +914,136 @@ void main() {
     await flusher.setScope('u1');
     await pump();
     expect(flusher.doc.ops.length + flusher.doc.dead.length, 1);
+  });
+
+  group('a create that may have been saved, though nobody said so', () {
+    const int day = 24 * 60 * 60 * 1000;
+    late KeepsRows server;
+
+    QueuedOp later(OpKind kind, [Map<String, dynamic>? body]) =>
+        mkOp('b', kind: kind, target: 'local_a', deps: <String>['local_a'], body: body, createdAtMs: now);
+    QueuedOp edit() => later(OpKind.updateTask, <String, dynamic>{'title': 'b'});
+    QueuedOp delete() => later(OpKind.deleteTask);
+
+    setUp(() async {
+      server = KeepsRows()..instead = offline(); // it gets there, the answer does not get back
+      flusher = build(const <TransportResult>[], via: server);
+      await flusher.submit(mkOp('a', assigns: 'local_a'));
+    });
+
+    /// The app gives it up.
+    Future<void> givenUp(DeadReason why) async {
+      if (why == DeadReason.expired) {
+        now += 15 * day;
+      } else {
+        server.instead = http(503);
+      }
+      for (int i = 0; i < kServerBudget; i++) {
+        await flusher.flush(force: true);
+      }
+      expect(flusher.doc.dead.first.reason, why);
+      server.instead = null;
+    }
+
+    for (final DeadReason why in <DeadReason>[DeadReason.unconfirmed, DeadReason.expired]) {
+      test('is there once after an edit (${why.name})', () async {
+        await givenUp(why);
+        await flusher.submit(edit());
+        await flusher.flush(force: true);
+        await settle();
+        expect(server.rows.values, <String>['srv1']);
+        expect(server.asked.last, 'PATCH /tasks/srv1');
+        expect(flusher.doc.ops.length + flusher.doc.dead.length, 0);
+      });
+
+      test('is not there after it was deleted (${why.name})', () async {
+        await givenUp(why);
+        await flusher.submit(delete());
+        await flusher.flush(force: true);
+        await settle();
+        expect(server.rows, isEmpty);
+        expect(flusher.doc.ops.length + flusher.doc.dead.length, 0);
+      });
+
+      test('does not take along the delete that was waiting for it (${why.name})', () async {
+        await flusher.submit(delete());
+        await settle();
+        await givenUp(why);
+        expect(flusher.doc.dead, hasLength(2));
+
+        await flusher.retryDead(flusher.doc.dead.first.id);
+        await flusher.flush(force: true);
+        await settle();
+        expect(server.rows, isEmpty);
+        expect(flusher.doc.ops.length + flusher.doc.dead.length, 0);
+      });
+    }
+  });
+
+  group('a row that the server refused', () {
+    test('cannot be ticked or counted: that would not show, and be done again', () async {
+      flusher = build(<TransportResult>[offline(), http(400, message: 'Too much')]);
+      await flusher.submit(mkOp('a', assigns: 'local_a'));
+      await flusher.flush(force: true);
+      for (final OpKind kind in <OpKind>[OpKind.completeTask, OpKind.checkInHabit, OpKind.adjustGoalProgress]) {
+        await expectLater(
+          flusher.submit(mkOp('b', kind: kind, target: 'local_a', deps: <String>['local_a'])),
+          throwsA(isA<ApiException>().having((ApiException e) => e.message, 'message', contains('Too much'))),
+        );
+      }
+      expect(flusher.doc.ops, isEmpty);
+      expect(flusher.doc.dead, hasLength(1));
+    });
+
+    test('can be put right after any length of time', () async {
+      flusher = build(<TransportResult>[offline(), http(400), ok()]);
+      await flusher.submit(mkOp('a', assigns: 'local_a'));
+      await flusher.flush(force: true);
+      now += 30 * 24 * 60 * 60 * 1000;
+      final QueuedOp edit = mkOp('b',
+          kind: OpKind.updateTask,
+          target: 'local_a',
+          deps: <String>['local_a'],
+          body: <String, dynamic>{'title': 'b'},
+          createdAtMs: now);
+      expect((await flusher.submit(edit)).outcome, SubmitOutcome.sent);
+      expect(flusher.doc.dead, isEmpty);
+    });
+  });
+
+  test('a change made while the queue is still being read comes after what is in it', () async {
+    final _SlowStore disk = _SlowStore(directory: dir)..setScope('u1');
+    await disk.save(QueueDoc(seq: 1, ops: <QueuedOp>[mkOp('a', assigns: 'local_a').copyWith(seq: 1)]));
+    store = disk;
+    flusher = build(<TransportResult>[offline()]);
+    disk.gate = Completer<void>();
+    final Future<void> read = flusher.setScope('u1');
+    final Future<void> change = flusher.submit(mkOp('b', assigns: 'local_b'));
+    await settle();
+    disk.gate!.complete();
+    await Future.wait(<Future<void>>[read, change]);
+    await settle();
+    expect(flusher.doc.ops.map((QueuedOp o) => o.id), <String>['a', 'b']);
+  });
+
+  test('nothing of one account goes out while the queue of the next is being read', () async {
+    final _SlowStore disk = _SlowStore(directory: dir);
+    store = disk;
+    flusher = build(<TransportResult>[offline(), ok()]);
+    await flusher.setScope('u1');
+    await flusher.submit(mkOp('a', assigns: 'local_a'));
+    await settle();
+    expect(transport.sent, hasLength(1));
+
+    // The session expired, and somebody else signs in.
+    uid = 'u2';
+    disk.gate = Completer<void>();
+    final Future<void> next = flusher.setScope('u2');
+    await flusher.flush(force: true);
+    await settle();
+    disk.gate!.complete();
+    await next;
+    await settle();
+    expect(transport.sent, hasLength(1));
   });
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,8 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:focusflow_mobile/core/notifications.dart';
 import 'package:focusflow_mobile/providers/auth_provider.dart';
 import 'package:focusflow_mobile/providers/chat_provider.dart';
+import 'package:focusflow_mobile/providers/providers.dart';
 import 'package:focusflow_mobile/providers/reminder_poller.dart';
 import 'package:focusflow_mobile/providers/session_provider.dart';
+import 'package:focusflow_mobile/providers/tasks_provider.dart';
 import 'package:focusflow_mobile/providers/widget_provider.dart';
 
 import 'support/fake_server.dart';
@@ -27,8 +30,12 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = null; // the binding answers every request with 400
 
+  /// What the phone takes its time over, by the name of what it was told.
+  late Map<String, Completer<void>> busy;
+
   setUp(() async {
     phone = <MethodCall>[];
+    busy = <String, Completer<void>>{};
     for (final String channel in <String>[
       'focusflow/widget',
       'dexterous.com/flutter/local_notifications',
@@ -36,6 +43,7 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(MethodChannel(channel), (MethodCall call) async {
         phone.add(call);
+        await busy[call.method]?.future;
         return call.method == 'initialize' ? true : null;
       });
     }
@@ -92,6 +100,57 @@ void main() {
     expect(chat(), isEmpty);
   });
 
+  group('a request that was on its way when the session ended', () {
+    test('is not made again in the name of who signs in next', () async {
+      await until(() => app.read(tasksControllerProvider).hasValue, 'the tasks');
+      server.expired.add('u1');
+      final void Function() release = server.hold('/tasks');
+      final Future<void> created =
+          app.read(tasksControllerProvider.notifier).create(<String, dynamic>{'title': 'A secret'});
+      await until(() => server.asked.last == 'POST /tasks', 'the task to go out');
+      await app.read(tokenStorageProvider).clearTokens(); // as the client does
+      auth().onSessionExpired();
+      await auth().login('u2', 'secret');
+      release();
+      await created;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(server.rows('tasks', account: 'u2'), isEmpty);
+    });
+
+    for (final bool renewed in <bool>[true, false]) {
+      test('leaves the session of the next one alone (new token: $renewed)', () async {
+        server
+          ..expired.add('u1')
+          ..refreshes = renewed;
+        final void Function() release = server.hold('/auth/refresh');
+        unawaited(app.read(tasksControllerProvider.notifier).refresh());
+        await until(() => server.asked.last == 'POST /auth/refresh', 'the question for a new token');
+        await auth().logout();
+        await auth().login('u2', 'secret');
+        release();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        expect(app.read(authControllerProvider).user?.id, 'u2');
+        expect(await app.read(tokenStorageProvider).getAccessToken(), 'u2');
+      });
+    }
+
+    test('does not sign them in again', () async {
+      server.reachable = false;
+      final App offline = await App.open(server, await emptyDisk());
+      server.reachable = true;
+      final AuthController auth = offline.read(authControllerProvider.notifier);
+      final void Function() release = server.hold('/auth/me');
+      final Future<void> who = auth.refreshUser();
+      await until(() => server.asked.last == 'GET /auth/me', 'the question');
+      await auth.logout();
+      release();
+      await who;
+      expect(offline.read(authControllerProvider).isAuthenticated, isFalse);
+    });
+  });
+
   test('the home screen shows no tasks of who signed out', () async {
     app.watch(widgetSyncProvider);
     await until(() => told('updateWidget').isNotEmpty, 'the widget');
@@ -130,6 +189,52 @@ void main() {
 
       await auth().logout();
       expect(told('cancelAll'), hasLength(1));
+    });
+
+    test('that rang goes when somebody else signs in after the session expired', () async {
+      await NotificationService.instance.init();
+      app.watch(reminderPollerProvider);
+      await until(() => told('show').isNotEmpty, 'the reminder');
+      auth().onSessionExpired();
+      await auth().login('u1', 'secret');
+      expect(told('cancelAll'), isEmpty);
+
+      auth().onSessionExpired();
+      await auth().login('u2', 'secret');
+      expect(told('cancelAll'), hasLength(1));
+    });
+
+    test('does not ring once they are being taken back', () async {
+      await NotificationService.instance.init();
+      final void Function() release = server.hold('/reminders/dispatch');
+      busy['cancelAll'] = Completer<void>();
+      app.watch(reminderPollerProvider);
+      await until(() => server.asked.last == 'POST /reminders/dispatch', 'the mark');
+      final Future<void> out = auth().logout();
+      await until(() => told('cancelAll').isNotEmpty, 'the notifications to go');
+      release();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      busy['cancelAll']!.complete();
+      await out;
+
+      expect(told('show'), isEmpty);
+    });
+
+    test('nor the second of two, when the first is still being shown', () async {
+      server.put('reminders', <String, dynamic>{
+        'id': 'r2',
+        'triggerAt': '2026-12-27T09:00:00.000Z',
+        'task': <String, dynamic>{'id': 't2', 'title': 'Call home'},
+      });
+      await NotificationService.instance.init();
+      busy['show'] = Completer<void>();
+      app.watch(reminderPollerProvider);
+      await until(() => told('show').isNotEmpty, 'the first');
+      await auth().logout();
+      busy['show']!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(told('show'), hasLength(1));
     });
 
     test('found while signing out does not ring for the next one', () async {

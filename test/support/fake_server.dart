@@ -70,6 +70,12 @@ class FakeServer {
   /// Paths that go unanswered while the rest gets through.
   final Set<String> cut = <String>{};
 
+  /// Accounts whose access token has run out.
+  final Set<String> expired = <String>{};
+
+  /// Whether they can get a new one.
+  bool refreshes = true;
+
   /// Answer `GET /sync` with this status instead, when set.
   int? syncFailsWith;
 
@@ -166,6 +172,13 @@ class FakeServer {
         'refreshToken': id,
       });
     }
+    if (path == '/auth/refresh') {
+      final Object? id = body['refreshToken'];
+      return refreshes
+          ? (200, <String, dynamic>{'accessToken': id, 'refreshToken': id})
+          : (401, <String, dynamic>{'error': 'Sign in again'});
+    }
+    if (expired.contains(account)) return (401, <String, dynamic>{'error': 'Unauthorized'});
     if (path == '/auth/me') {
       return (200, <String, dynamic>{'user': <String, dynamic>{'id': account, 'email': account}});
     }

@@ -321,6 +321,20 @@ void main() {
       expect(again.summary, contains('Buy oat milk'));
       expect(again.key, isNot(anyOf('k1', isNull)));
     });
+
+    test('leaves out what goes only with the kind of habit or goal that it was', () {
+      Map<String, dynamic>? sent(Map<String, dynamic> refused, Map<String, dynamic> form) => createAgain(
+            op(id: 'c1', kind: OpKind.createHabit, assigns: 'local_a', body: refused),
+            <QueuedOp>[op(id: 'e1', seq: 2, target: 'local_a', body: form)],
+          ).body;
+      const Map<String, dynamic> steps = <String, dynamic>{'goalType': 'amount', 'targetAmount': 10000, 'unit': 'steps'};
+      const Map<String, dynamic> run = <String, dynamic>{'progressType': 'numeric', 'targetValue': 5e9, 'unit': 'km'};
+
+      expect(sent(steps, <String, dynamic>{'goalType': 'achieve'}), <String, dynamic>{'goalType': 'achieve'});
+      expect(sent(run, <String, dynamic>{'progressType': 'tasks'}), <String, dynamic>{'progressType': 'tasks'});
+      expect(sent(steps, <String, dynamic>{'targetAmount': 900}), <String, dynamic>{...steps, 'targetAmount': 900});
+      expect(sent(run, <String, dynamic>{'targetValue': 42}), <String, dynamic>{...run, 'targetValue': 42});
+    });
   });
 
   group('serialization', () {

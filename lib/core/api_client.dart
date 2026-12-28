@@ -75,6 +75,7 @@ class ApiClient {
           // The server is in UTC, and "today" is a question about the day here.
           options.headers['X-UTC-Offset'] = DateTime.now().timeZoneOffset.inMinutes;
           final skipAuth = options.extra['skipAuth'] == true;
+          options.extra['account'] = _account;
           if (!skipAuth) {
             final token = await storage.getAccessToken();
             if (token != null && token.isNotEmpty) {
@@ -88,8 +89,11 @@ class ApiClient {
           final req = e.requestOptions;
           final isAuthCall = req.extra['skipAuth'] == true;
           final alreadyRetried = req.extra['retried'] == true;
+          // Somebody else may have signed in since. Their token is not for this
+          // request, and that it was refused says nothing about their session.
+          bool sameAccount() => req.extra['account'] == _account;
 
-          if (status == 401 && !isAuthCall && !alreadyRetried) {
+          if (status == 401 && !isAuthCall && !alreadyRetried && sameAccount()) {
             // If a concurrent request already refreshed the token, just retry with
             // the current one instead of refreshing again (avoids a stampede).
             final current = await storage.getAccessToken();
@@ -99,6 +103,7 @@ class ApiClient {
               return _retryWith(req, current, handler);
             }
             final result = await _tryRefresh();
+            if (!sameAccount()) return handler.next(e);
             if (result == _RefreshOutcome.refreshed) {
               return _retryWith(req, await storage.getAccessToken(), handler);
             } else if (result == _RefreshOutcome.authFailed) {
@@ -119,6 +124,9 @@ class ApiClient {
   /// Optional read-through cache. When present, successful GETs are stored and
   /// replayed if the network later fails.
   final ResponseCache? cache;
+
+  /// Who is signed in, by whose copies are in use.
+  String? get _account => cache?.scope;
 
   /// Told true when a response came from disk instead of the server, and false
   /// as soon as a live one succeeds — so the UI can say which it is showing.
@@ -170,6 +178,7 @@ class ApiClient {
   }
 
   Future<_RefreshOutcome> _refreshOnce() async {
+    final account = _account;
     final refresh = await storage.getRefreshToken();
     if (refresh == null || refresh.isEmpty) return _RefreshOutcome.authFailed;
     try {
@@ -183,6 +192,9 @@ class ApiClient {
       final access = data['accessToken'] as String?;
       final newRefresh = data['refreshToken'] as String?;
       if (access == null || newRefresh == null) return _RefreshOutcome.authFailed;
+      // Signed out meanwhile. This would sign them in again, in the place of
+      // whoever has signed in since.
+      if (_account != account) return _RefreshOutcome.networkError;
       await storage.saveTokens(access: access, refresh: newRefresh);
       return _RefreshOutcome.refreshed;
     } on DioException catch (err) {

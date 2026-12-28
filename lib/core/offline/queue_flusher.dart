@@ -184,7 +184,19 @@ class QueueFlusher {
   /// Point at an account and load its queue. Passing null (signed out) leaves
   /// the file untouched — the queue is the user's own unsent work, not the
   /// server's cached data, and the two must not share a retention policy.
-  Future<void> setScope(String? userId) async {
+  Future<void> setScope(String? userId) {
+    late final Future<void> reading;
+    reading = _setScope(userId).whenComplete(() {
+      if (identical(_reading, reading)) _reading = null;
+    });
+    return _reading = reading;
+  }
+
+  /// The queue of who is signed in, on its way from its file. Until it is here a
+  /// change must wait: written on its own, it would take the place of the others.
+  Future<void>? _reading;
+
+  Future<void> _setScope(String? userId) async {
     _timer?.cancel();
     _timer = null;
     _pausedAuth = false;
@@ -198,13 +210,13 @@ class QueueFlusher {
     _account = null;
     _replaced.clear();
     _store.setScope(userId);
-    if (userId == null) {
-      _doc = const QueueDoc();
-      _inFlightOpId = null;
-      _state = FlushState.idle;
-      _emit();
-      return;
-    }
+    // At once, not when the next one has been read. What is in here goes out under
+    // the token of whoever is signed in.
+    _doc = const QueueDoc();
+    _inFlightOpId = null;
+    _state = FlushState.idle;
+    _emit();
+    if (userId == null) return;
     final QueueDoc doc = await _store.load();
     if (_store.scope != userId) return; // somebody else by now
     _doc = doc;
@@ -260,6 +272,9 @@ class QueueFlusher {
   /// can end up in "Unsent changes".
   Future<({SubmitOutcome outcome, Map<String, dynamic>? response})> submit(
       QueuedOp op) async {
+    while (_reading != null) {
+      await _reading;
+    }
     if (_store.scope == null) {
       // Not scoped (signed out, or a store that never loaded). Queueing here
       // would write nothing and silently swallow the user's work, so this
@@ -284,7 +299,13 @@ class QueueFlusher {
       );
     }
 
-    final QueuedOp? refused = _refused(op.target);
+    QueuedOp? refused = _refused(op.target);
+    if (refused != null && mayExist(refused)) {
+      // Not refused at all: nobody ever said. Asked for again under its own key, the
+      // server makes it known or makes it now, and [op] follows.
+      await retryDead(refused.id);
+      refused = null;
+    }
     if (op.isDelete && isLocalId(op.target)) {
       // Not while its create is on the wire, nor once that has been: a row may be
       // there by now, which only the server can delete. `attempts` does not cover the
@@ -300,11 +321,13 @@ class QueueFlusher {
     if (refused != null) {
       // A PATCH is an edit of the row itself.
       if (op.method == 'PATCH') return _createAgain(refused, op);
-      // A tick does not show while the task is refused, so it may come twice. A task
-      // that repeats would skip a day.
-      if (op.kind == OpKind.completeTask &&
-          _doc.dead.any((QueuedOp o) => o.kind == op.kind && o.target == op.target)) {
-        return (outcome: SubmitOutcome.deferred, response: null);
+      // None of these shows on a row that was refused, so they would be made again
+      // and again, and all of them count once the row is put right.
+      if (op.kind == OpKind.completeTask || isDeltaKind(op.kind)) {
+        final String? why = refused.errorMessage;
+        throw ApiException(
+          'This is not on the server yet${why == null ? '' : ' ($why)'}. Open it and save it first.',
+        );
       }
     }
 
@@ -807,7 +830,8 @@ class QueueFlusher {
     // dependent, all from a single cause.
     final String? assigns = head.assigns;
     if (assigns != null) {
-      if (remaining.any((QueuedOp o) => o.isDelete && o.target == assigns)) {
+      if (!mayExist(dying.single) &&
+          remaining.any((QueuedOp o) => o.isDelete && o.target == assigns)) {
         // It was deleted while it waited, so there is nobody to tell.
         await _deleteHere(assigns);
         return;
@@ -863,7 +887,7 @@ class QueueFlusher {
   Future<({SubmitOutcome outcome, Map<String, dynamic>? response})> _createAgain(
       QueuedOp refused, QueuedOp edit) async {
     bool isEdit(QueuedOp o) => o.method == 'PATCH' && o.target == edit.target;
-    final Set<String> waiting = cascadeFrom(_doc.dead, edit.target);
+    final Set<String> waiting = _waitingFor(edit.target);
     await _commit(_inLineAgain(
       _doc.copyWith(
         seq: _doc.seq + 1,
@@ -895,19 +919,24 @@ class QueueFlusher {
     );
   }
 
+  /// What cannot go out before the row [localId] is there: given up already, or in
+  /// line and about to be.
+  Set<String> _waitingFor(String localId) =>
+      cascadeFrom(<QueuedOp>[..._doc.dead, ..._doc.ops], localId);
+
   /// [doc] with [waiting], which never went out for want of a row that was refused,
-  /// back at the end of the line.
+  /// at the end of the line.
   QueueDoc _inLineAgain(QueueDoc doc, Set<String> waiting) {
     int seq = doc.seq;
-    final List<QueuedOp> ops = <QueuedOp>[
-      ...doc.ops,
-      for (final QueuedOp o in doc.dead)
-        if (waiting.contains(o.id)) _revived(o, ++seq),
-    ];
+    bool waits(QueuedOp o) => waiting.contains(o.id);
     return doc.copyWith(
+      ops: <QueuedOp>[
+        ...doc.ops.where((QueuedOp o) => !waits(o)),
+        for (final QueuedOp o in <QueuedOp>[...doc.dead, ...doc.ops])
+          if (waits(o)) _revived(o, ++seq),
+      ],
       seq: seq,
-      ops: ops,
-      dead: doc.dead.where((QueuedOp o) => !waiting.contains(o.id)).toList(),
+      dead: doc.dead.where((QueuedOp o) => !waits(o)).toList(),
     );
   }
 
@@ -923,7 +952,7 @@ class QueueFlusher {
         ops: <QueuedOp>[..._doc.ops, _revived(dead, _doc.seq + 1)],
         dead: _doc.dead.where((QueuedOp o) => o.id != opId).toList(),
       ),
-      cascadeFrom(_doc.dead, dead.assigns ?? ''),
+      _waitingFor(dead.assigns ?? ''),
     ));
     kick();
   }

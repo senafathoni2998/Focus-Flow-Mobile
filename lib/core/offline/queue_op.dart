@@ -669,6 +669,11 @@ bool isExpired(QueuedOp op, int nowMs) =>
 
 // --- cascade and coalescing --------------------------------------------------
 
+/// Whether the server may have the row that [create] is to make. It was sent, and
+/// what became of it was never heard. A refusal is an answer.
+bool mayExist(QueuedOp create) =>
+    create.attempts > 0 && create.reason != DeadReason.rejected;
+
 /// Every op that transitively depends on a local id that will never exist.
 ///
 /// Returns op ids, not ops, so the caller can move them all in ONE store write.
@@ -736,13 +741,19 @@ List<QueuedOp> withoutRow(List<QueuedOp> ops, String localId) {
 /// [create], which the server refused, with the [edits] of that row taken in, to be
 /// sent as new. There is no row to change, but this may be just what it takes: a task
 /// put in another list, because the one it was typed into is gone.
-QueuedOp createAgain(QueuedOp create, Iterable<QueuedOp> edits) {
+QueuedOp createAgain(QueuedOp create, List<QueuedOp> edits) {
   final Map<String, dynamic> body = <String, dynamic>{
     ...?create.body,
     for (final QueuedOp edit in edits) ...?edit.body,
-  }
-    // An edit has to say that a field is empty. Creating a row, it is left out.
-    ..removeWhere((_, Object? value) => value == null || value == '');
+  };
+  // A habit that is only ticked has no target any more, and neither has a goal that
+  // counts tasks. The form does not say so, and it may be just what was refused.
+  final bool hasTarget = body['goalType'] == 'amount' || body['progressType'] == 'numeric';
+  body.removeWhere((String field, Object? value) =>
+      // An edit has to say that a field is empty. Creating a row, it is left out.
+      value == null ||
+      value == '' ||
+      (!hasTarget && const <String>{'targetAmount', 'targetValue', 'unit'}.contains(field)));
   return QueuedOp(
     id: create.id,
     seq: create.seq,
@@ -757,8 +768,7 @@ QueuedOp createAgain(QueuedOp create, Iterable<QueuedOp> edits) {
     // The server holds the old key to the old body.
     key: newIdempotencyKey(),
     summary: summaryFor(create.kind, body, ''),
-    createdAtMs: create.createdAtMs,
-    attempts: create.attempts,
+    createdAtMs: edits.last.createdAtMs, // or it may have waited too long already
   );
 }
 

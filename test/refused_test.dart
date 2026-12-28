@@ -96,13 +96,30 @@ void main() {
     expect(shown().map((Task t) => t.title), <String>['Buy oat milk', 'Bring a bag']);
   });
 
-  test('is ticked once, even if it was ticked again because the first did not show', () async {
+  test('is saved without its list, when that is what was refused', () async {
+    await away(() async {
+      await app.read(listsControllerProvider.notifier).create('Much too long ' * 10);
+      final TaskList list = app.read(allListsProvider).singleWhere((TaskList l) => l.id != 'l1');
+      await tasks().create(<String, dynamic>{'title': 'Buy milk', 'listId': list.id});
+    });
+    expect(unsent(), 2);
+
+    // The task itself never went out, so there is nobody to ask about it.
+    await tasks().update(shown().single.id, <String, dynamic>{'listId': null});
+    await until(() => unsent() == 1, 'the task to go out');
+    expect(onServer('title'), <String>['Buy milk']);
+  });
+
+  test('says so when it is ticked, which would not show, and keeps the tick from before', () async {
     await away(() async {
       await milkForGroceries();
       await tasks().complete(shown().single.id);
     });
     expect(shown().single.isCompleted, isFalse);
-    await tasks().complete(shown().single.id);
+    await expectLater(
+      tasks().complete(shown().single.id),
+      throwsA(isA<ApiException>().having((ApiException e) => e.message, 'message', contains('List not found'))),
+    );
 
     await tasks().update(shown().single.id, <String, dynamic>{'listId': null});
     await until(() => unsent() == 0, 'all of it to go out');
@@ -137,6 +154,24 @@ void main() {
     expect(onServer('title'), <String>['Buy soy milk']);
     expect(unsent(), 0);
   });
+
+  for (final String how in <String>['put right', 'tried again']) {
+    test('takes along what was added to it behind something else, when $how', () async {
+      await away(milkForGroceries);
+      server.reachable = false;
+      await tasks().create(<String, dynamic>{'title': 'First in line'});
+      await tasks().create(<String, dynamic>{'title': 'Bring a bag', 'parentTaskId': task('Buy oat milk').id});
+      server.put('lists', <String, dynamic>{'id': 'l1', 'name': 'Groceries'});
+      how == 'put right'
+          ? await tasks().update(task('Buy oat milk').id, <String, dynamic>{'listId': null})
+          : await app.read(queueFlusherProvider).retryDead(app.read(deadOpsProvider).first.id);
+
+      server.reachable = true;
+      await app.read(queueFlusherProvider).flush(force: true);
+      await until(() => unsent() == 0, 'all of it to go out');
+      expect(onServer('title'), <String>['First in line', 'Buy oat milk', 'Bring a bag']);
+    });
+  }
 
   test('goes with what was waiting for it when it is tried again', () async {
     await away(() async {
@@ -192,6 +227,20 @@ void main() {
     await app.read(queueFlusherProvider).flush(force: true);
     await until(() => unsent() == 0, 'the queue to go out');
     expect(onServer('title'), <String>['First in line']);
+    expect(server.rows('focusSessions').single, isNot(contains('taskId')));
+  });
+
+  test('so does time that is spent after that, with the task still chosen', () async {
+    server.reachable = false;
+    await tasks().create(<String, dynamic>{'title': 'First in line'});
+    await tasks().create(<String, dynamic>{'title': 'Write'});
+    app.read(focusControllerProvider.notifier).setTask(task('Write').id);
+    await tasks().delete(task('Write').id);
+    await app.read(focusControllerProvider.notifier).start();
+
+    server.reachable = true;
+    await app.read(queueFlusherProvider).flush(force: true);
+    await until(() => unsent() == 0, 'the queue to go out');
     expect(server.rows('focusSessions').single, isNot(contains('taskId')));
   });
 }

@@ -115,11 +115,13 @@ class AuthController extends StateNotifier<AuthState> {
   }
 
   /// Drop what is only on this phone and can't be loaded again: the conversation
-  /// with the assistant, and a focus session under way. When a session merely
-  /// expired these wait for whoever signs in, and go if that is somebody else.
-  void _forgetOwner() {
+  /// with the assistant, a focus session under way, and reminders that rang. When a
+  /// session merely expired these wait for whoever signs in, and go if that is
+  /// somebody else.
+  Future<void> _forgetOwner() async {
     _ref.invalidate(chatControllerProvider);
     _ref.invalidate(focusControllerProvider);
+    await NotificationService.instance.clear();
   }
 
   /// Point the on-disk cache at this user, so one account can never read
@@ -144,8 +146,9 @@ class AuthController extends StateNotifier<AuthState> {
     final storage = _ref.read(tokenStorageProvider);
     await storage.saveTokens(
         access: session.tokens.accessToken, refresh: session.tokens.refreshToken);
-    if (await storage.getUserId() != session.user.id) _forgetOwner();
+    final bool somebodyElse = await storage.getUserId() != session.user.id;
     await storage.setUserId(session.user.id);
+    if (somebodyElse) await _forgetOwner();
     resetSession();
     _scopeCache(session.user.id);
     state = AuthState(status: AuthStatus.authenticated, user: session.user);
@@ -177,9 +180,9 @@ class AuthController extends StateNotifier<AuthState> {
     await _ref.read(responseCacheProvider).clear();
     _scopeCache(null);
     resetSession();
-    _forgetOwner();
-    await NotificationService.instance.clear();
+    // Before the notifications go, so that no reminder rings after them.
     state = const AuthState(status: AuthStatus.unauthenticated);
+    await _forgetOwner();
   }
 
   /// Delete the account on the server, then leave locally.
@@ -215,7 +218,10 @@ class AuthController extends StateNotifier<AuthState> {
     if (state.status != AuthStatus.authenticated || state.user != null) return;
     try {
       final user = await _ref.read(authRepositoryProvider).me();
-      if (mounted) state = AuthState(status: AuthStatus.authenticated, user: user);
+      // Not if they signed out meanwhile.
+      if (mounted && state.isAuthenticated) {
+        state = AuthState(status: AuthStatus.authenticated, user: user);
+      }
     } catch (_) {
       // Leave the optimistic session alone; a later call can try again.
     }

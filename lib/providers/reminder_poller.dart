@@ -68,9 +68,9 @@ class ReminderPoller {
         _shown.add(r.id);
       }
       await repo.dispatch(fresh.map((r) => r.id).toList());
-      if (_timer != session) return;
 
       for (final r in fresh) {
+        if (_timer != session) return;
         await NotificationService.instance.show(
           id: notificationIdFor(r.id),
           title: 'Reminder',

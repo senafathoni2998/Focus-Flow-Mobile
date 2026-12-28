@@ -150,7 +150,7 @@ void main() {
   testWidgets('a list leads back to the tasks, showing that list', (WidgetTester tester) async {
     await show(tester, const TasksScreen());
     app.read(taskFilterProvider.notifier).state = const TaskFilter(horizon: 'today', tagId: 'x');
-    app.read(shellTabProvider.notifier).state = 3;
+    app.read(shellTabProvider.notifier).state = ShellTab.more;
     app.listen(shellTabProvider, (_, __) {});
     await tester.tap(find.byTooltip('Search'));
     await tester.pumpAndSettle();
@@ -159,6 +159,6 @@ void main() {
     expect(find.byType(SearchScreen), findsNothing);
     final TaskFilter filter = app.read(taskFilterProvider);
     expect((filter.listId, filter.tagId, filter.horizon), ('l1', null, 'all'));
-    expect(app.read(shellTabProvider), 0);
+    expect(app.read(shellTabProvider), ShellTab.tasks);
   });
 }

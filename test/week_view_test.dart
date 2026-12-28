@@ -6,7 +6,7 @@ import 'package:focusflow_mobile/core/theme.dart';
 import 'package:focusflow_mobile/features/settings/day_hours_section.dart';
 import 'package:focusflow_mobile/features/tasks/task_card.dart';
 import 'package:focusflow_mobile/features/tasks/task_editor_screen.dart';
-import 'package:focusflow_mobile/features/tasks/tasks_screen.dart';
+import 'package:focusflow_mobile/features/upcoming/upcoming_screen.dart';
 import 'package:focusflow_mobile/models/dashboard.dart';
 import 'package:focusflow_mobile/models/goal.dart';
 import 'package:focusflow_mobile/models/task.dart';
@@ -22,7 +22,7 @@ import 'package:focusflow_mobile/providers/tasks_provider.dart';
 import 'package:focusflow_mobile/providers/today_provider.dart';
 import 'package:focusflow_mobile/providers/write_queue_provider.dart';
 
-/// The fourth view of the tasks: seven days as time.
+/// The Upcoming page: seven days as time.
 
 class _Tasks extends TasksController {
   _Tasks(super.ref, this.rows);
@@ -134,17 +134,13 @@ void main() {
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
           child: screen!,
         ),
-        home: home ?? const TasksScreen(),
+        home: home ?? const UpcomingScreen(),
       ),
     ));
     await tester.pumpAndSettle();
     app = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
     app.read(authControllerProvider);
     if (home != null) return;
-    await tester.tap(find.byTooltip('More options'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Week'));
-    await tester.pumpAndSettle();
     tasks = app.read(tasksControllerProvider.notifier) as _Tasks;
   }
 
@@ -161,7 +157,7 @@ void main() {
       task('c', 'Iron', '2026-12-30', 120),
       task('d', 'Someday', null, null),
     ]);
-    expect(find.widgetWithText(AppBar, 'Week'), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'Upcoming'), findsOneWidget);
     expect(find.text('Dec 28 to Jan 3'), findsOneWidget);
     expect(find.text('Today'), findsNWidgets(2)); // the day, and the card due then
     expect(find.text('Sat'), findsOneWidget);

@@ -17,13 +17,14 @@ import '../../providers/write_queue_provider.dart';
 import '../../providers/share_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/today_provider.dart';
-import '../dashboard/dashboard_screen.dart';
-import '../goals/goals_screen.dart';
 import '../habits/habits_screen.dart';
-import '../settings/settings_screen.dart';
+import '../more/more_screen.dart';
 import '../settings/unsent_changes_screen.dart';
 import '../tasks/task_editor_screen.dart';
 import '../tasks/tasks_screen.dart';
+import '../today/today_screen.dart';
+import '../upcoming/upcoming_screen.dart';
+import 'shell_page.dart';
 
 class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key});
@@ -41,12 +42,13 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
   /// and the pending value is not cleared until the post-frame callback runs.
   bool _openingShare = false;
 
+  /// In the order of [ShellTab].
   static const _screens = [
+    TodayScreen(),
+    UpcomingScreen(),
     TasksScreen(),
     HabitsScreen(),
-    GoalsScreen(),
-    DashboardScreen(),
-    SettingsScreen(),
+    MoreScreen(),
   ];
 
   @override
@@ -78,47 +80,66 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
 
   void _catchUp() {
     unawaited(ref.read(serverPullProvider).pull());
-    // Check-ins made elsewhere, the percent of a goal counted from its tasks and
-    // the figures on Stats never show up as a change, so those tabs load again.
-    // Nor do settings changed on the web.
-    final int tab = ref.read(shellTabProvider);
-    if (tab != 4) ref.read(authControllerProvider.notifier).refreshUser();
-    if (tab != 0) _refresh(tab);
+    // Settings changed on the web never show up as a change.
+    ref.read(authControllerProvider.notifier).refreshUser();
+    // Nor do check-ins made elsewhere, the percent of a goal counted from its
+    // tasks and the figures on Overview, so what shows those loads again. The
+    // pull brings the tasks.
+    switch (ref.read(shellTabProvider)) {
+      case ShellTab.today:
+        ref.read(habitsControllerProvider.notifier).refresh();
+        ref.read(dashboardControllerProvider.notifier).refresh();
+      case ShellTab.upcoming:
+        ref.read(dashboardControllerProvider.notifier).refresh(); // focus done today
+      case ShellTab.habits:
+        ref.read(habitsControllerProvider.notifier).refresh();
+      case ShellTab.tasks || ShellTab.more:
+        break;
+    }
+    // And the pages that lie over the tabs.
+    ref.read(catchUpProvider.notifier).state++;
   }
 
   void _onSelect(int i) {
-    ref.read(shellTabProvider.notifier).state = i;
-    _refresh(i);
+    final ShellTab tab = ShellTab.values[i];
+    ref.read(shellTabProvider.notifier).state = tab;
+    _refresh(tab);
   }
 
   /// Pull fresh data for a tab (cheap, keeps derived views current).
-  void _refresh(int tab) {
+  void _refresh(ShellTab tab) {
+    void tasks() {
+      ref.read(tasksControllerProvider.notifier).refresh();
+      // These were fetched once per process in their constructors with no
+      // refresh path at all, so a tag created implicitly through the task
+      // editor never showed up as a filter chip or a suggestion until the app was
+      // restarted — and the user retyped it, creating case-variant duplicates.
+      ref.read(tagsControllerProvider.notifier).refresh();
+      ref.read(listsControllerProvider.notifier).refresh();
+    }
+
+    // Bootstrap may have opened the app optimistically without a profile
+    // (backend restarting → 502, not 401). It holds the focus goal and the hours
+    // of a day as well.
+    void profile() => ref.read(authControllerProvider.notifier).refreshUser();
+
     switch (tab) {
-      case 0:
-        ref.read(tasksControllerProvider.notifier).refresh();
-        // These were fetched once per process in their constructors with no
-        // refresh path at all, so a tag created implicitly through the task
-        // editor never showed up as a filter chip or a suggestion until the app was
-        // restarted — and the user retyped it, creating case-variant duplicates.
-        ref.read(tagsControllerProvider.notifier).refresh();
-        ref.read(listsControllerProvider.notifier).refresh();
-        ref.read(savedFiltersControllerProvider.notifier).refresh();
-        break;
-      case 4:
-        // Bootstrap may have opened the app optimistically without a profile
-        // (backend restarting → 502, not 401); this is the screen that shows it.
-        ref.read(authControllerProvider.notifier).refreshUser();
-        break;
-      case 1:
+      case ShellTab.today:
+        tasks();
         ref.read(habitsControllerProvider.notifier).refresh();
-        break;
-      case 2:
-        ref.read(goalsControllerProvider.notifier).refresh();
-        break;
-      case 3:
         ref.read(dashboardControllerProvider.notifier).refresh();
-        ref.read(authControllerProvider.notifier).refreshUser();
-        break;
+        profile();
+      case ShellTab.upcoming:
+        tasks();
+        ref.read(dashboardControllerProvider.notifier).refresh();
+        profile();
+      case ShellTab.tasks:
+        tasks();
+        ref.read(savedFiltersControllerProvider.notifier).refresh();
+      case ShellTab.habits:
+        ref.read(habitsControllerProvider.notifier).refresh();
+      case ShellTab.more:
+        break; // each page asks for itself
     }
   }
 
@@ -152,6 +173,9 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
   @override
   Widget build(BuildContext context) {
     ref.listen(todayProvider, (_, __) => _catchUp());
+    // Loaded from the start, so that search has them, and a copy is on the phone
+    // for when there is no signal.
+    ref.listen(goalsControllerProvider, (_, __) {});
     // Fires for a share that arrives while the app is already open...
     ref.listen(pendingSharedTaskProvider, (_, next) {
       if (next != null) _consumePendingShare();
@@ -160,7 +184,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     // before this widget existed.
     _consumePendingShare();
 
-    final int index = ref.watch(shellTabProvider);
+    final int index = ref.watch(shellTabProvider).index;
 
     // Showing data read from disk because the server was unreachable. Said out
     // loud: a screen that looks completely normal while being hours stale is the
@@ -241,10 +265,22 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: MediaQuery.withClampedTextScaling(
+        // A fifth of the width has room for "Upcoming" on one line and no more.
+        // The labels say the same when held.
+        maxScaleFactor: (MediaQuery.sizeOf(context).width / 5 / 60).clamp(1.0, 1.3),
+        child: NavigationBar(
         selectedIndex: index,
         onDestinationSelected: _onSelect,
         destinations: const [
+          NavigationDestination(
+              icon: Icon(Icons.today_outlined),
+              selectedIcon: Icon(Icons.today),
+              label: 'Today'),
+          NavigationDestination(
+              icon: Icon(Icons.date_range_outlined),
+              selectedIcon: Icon(Icons.date_range),
+              label: 'Upcoming'),
           NavigationDestination(
               icon: Icon(Icons.check_circle_outline),
               selectedIcon: Icon(Icons.check_circle),
@@ -254,16 +290,11 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
               selectedIcon: Icon(Icons.local_fire_department),
               label: 'Habits'),
           NavigationDestination(
-              icon: Icon(Icons.flag_outlined), selectedIcon: Icon(Icons.flag), label: 'Goals'),
-          NavigationDestination(
-              icon: Icon(Icons.insights_outlined),
-              selectedIcon: Icon(Icons.insights),
-              label: 'Stats'),
-          NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings),
-              label: 'Settings'),
+              icon: Icon(Icons.more_horiz),
+              selectedIcon: Icon(Icons.more_horiz),
+              label: 'More'),
         ],
+        ),
       ),
     );
   }

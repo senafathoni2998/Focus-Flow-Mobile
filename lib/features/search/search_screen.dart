@@ -49,7 +49,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         final TaskFilter filter = ref.read(taskFilterProvider);
         ref.read(taskFilterProvider.notifier).state =
             filter.copyWith(horizon: 'all', listId: hit.id, tagId: null, search: '');
-        ref.read(shellTabProvider.notifier).state = 0;
+        ref.read(shellTabProvider.notifier).state = ShellTab.tasks;
         Navigator.of(context).popUntil((Route<dynamic> route) => route.isFirst);
     }
   }

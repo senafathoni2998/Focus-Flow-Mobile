@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../models/task.dart';
 import 'date_format.dart';
+import 'today.dart';
 
 /// What the home-screen widget shows.
 ///
@@ -49,21 +50,12 @@ const int kWidgetTitleSlots = 3;
 /// Pick what the widget should say, from the full task list.
 ///
 /// Pure and separately tested: this is the entire content of the widget, and it
-/// has to agree with what the Today smart list shows — a widget that disagrees
+/// has to agree with what the Today page shows — a widget that disagrees
 /// with the app it belongs to is worse than no widget.
 WidgetSnapshot buildWidgetSnapshot(List<Task> tasks, DateTime now) {
-  final endOfToday = DateTime(now.year, now.month, now.day + 1);
-
-  final due = tasks
-      .where((t) =>
-          // Subtasks surface inside their parent, never as their own row.
-          t.parentTaskId == null &&
-          !t.isTerminal &&
-          t.dueDate != null &&
-          t.dueDate!.isBefore(endOfToday))
-      .toList()
-    // Overdue first, then by due date — the same ordering the Today list uses.
-    ..sort((a, b) => a.dueDate!.compareTo(b.dueDate!));
+  // What the Today page lists, in its order.
+  final DayPlan plan = planFor(DateTime(now.year, now.month, now.day), tasks);
+  final List<Task> due = <Task>[...plan.overdue, ...plan.today];
 
   return WidgetSnapshot(
     count: due.length,

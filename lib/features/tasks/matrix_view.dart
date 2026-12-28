@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/date_format.dart';
+import '../../core/theme.dart';
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/today_provider.dart';
@@ -19,18 +20,24 @@ const int kUrgentWithinDays = 2;
 enum Quadrant { doFirst, schedule, delegate, later }
 
 class _QuadrantSpec {
-  const _QuadrantSpec(this.quadrant, this.title, this.subtitle, this.color);
+  const _QuadrantSpec(this.quadrant, this.title, this.subtitle);
   final Quadrant quadrant;
   final String title;
   final String subtitle;
-  final Color color;
+
+  Color color(ColorScheme scheme, AppColors colors) => switch (quadrant) {
+        Quadrant.doFirst => scheme.error,
+        Quadrant.schedule => scheme.primary,
+        Quadrant.delegate => colors.warning,
+        Quadrant.later => scheme.outline,
+      };
 }
 
 const _specs = <_QuadrantSpec>[
-  _QuadrantSpec(Quadrant.doFirst, 'Do first', 'Urgent & important', Color(0xFFE5484D)),
-  _QuadrantSpec(Quadrant.schedule, 'Schedule', 'Important, not urgent', Color(0xFF3B82F6)),
-  _QuadrantSpec(Quadrant.delegate, 'Delegate', 'Urgent, not important', Color(0xFFF59E0B)),
-  _QuadrantSpec(Quadrant.later, 'Later', 'Neither', Color(0xFF9CA3AF)),
+  _QuadrantSpec(Quadrant.doFirst, 'Do first', 'Urgent & important'),
+  _QuadrantSpec(Quadrant.schedule, 'Schedule', 'Important, not urgent'),
+  _QuadrantSpec(Quadrant.delegate, 'Delegate', 'Urgent, not important'),
+  _QuadrantSpec(Quadrant.later, 'Later', 'Neither'),
 ];
 
 Quadrant quadrantOf(Task t, DateTime now) {
@@ -96,12 +103,13 @@ class _QuadrantSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final Color color = spec.color(scheme, AppColors.of(context));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Container(width: 4, height: 28, color: spec.color),
+            Container(width: 4, height: 28, color: color),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
@@ -116,11 +124,11 @@ class _QuadrantSection extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
-                color: spec.color.withValues(alpha: 0.14),
+                color: color.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Text('${tasks.length}',
-                  style: TextStyle(fontSize: 12, color: spec.color, fontWeight: FontWeight.w600)),
+                  style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600)),
             ),
           ],
         ),

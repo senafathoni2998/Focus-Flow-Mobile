@@ -70,6 +70,9 @@ final savedFilterRepositoryProvider = Provider((ref) => SavedFilterRepository(re
 final chatRepositoryProvider = Provider((ref) => ChatRepository(ref.watch(apiClientProvider)));
 final syncRepositoryProvider = Provider((ref) => SyncRepository(ref.watch(apiClientProvider)));
 
-/// The tab of the home screen that is shown. A provider so that a search hit can
-/// lead back to the tasks.
-final shellTabProvider = StateProvider<int>((ref) => 0);
+/// The destinations of the home screen, in the order of the bar at the bottom.
+enum ShellTab { today, upcoming, tasks, habits, more }
+
+/// The one that is shown. A provider so that a search hit can lead back to the
+/// tasks.
+final shellTabProvider = StateProvider<ShellTab>((ref) => ShellTab.today);

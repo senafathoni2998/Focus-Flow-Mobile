@@ -5,7 +5,6 @@ import '../../core/horizons.dart';
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/tags_provider.dart';
-import '../../core/offline/queue_flusher.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
@@ -17,7 +16,6 @@ import 'quick_add_sheet.dart';
 import 'task_actions.dart';
 import 'task_editor_screen.dart';
 import 'tasks_drawer.dart';
-import 'week_view.dart';
 
 class TasksScreen extends ConsumerStatefulWidget {
   const TasksScreen({super.key});
@@ -25,7 +23,7 @@ class TasksScreen extends ConsumerStatefulWidget {
   ConsumerState<TasksScreen> createState() => _TasksScreenState();
 }
 
-enum TaskView { list, calendar, matrix, week }
+enum TaskView { list, calendar, matrix }
 
 class _TasksScreenState extends ConsumerState<TasksScreen> {
   // View choice is local: it changes how the SAME filtered set is presented,
@@ -64,18 +62,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     return 'Tasks';
   }
 
-  Future<void> _toggle(Task t) async {
-    final ctrl = ref.read(tasksControllerProvider.notifier);
-    if (!t.isTerminal) {
-      return announceChange(context, ctrl.finish(t.id), 'Finished "${t.title}"');
-    }
-    try {
-      final outcome = await ctrl.update(t.id, {'status': 'todo'});
-      if (outcome == SubmitOutcome.deferred && mounted) showOfflineSaved(context);
-    } catch (e) {
-      if (mounted) showError(context, e);
-    }
-  }
+  Future<void> _toggle(Task t) => toggleTask(context, ref, t);
 
   void _openEditor(Task task) {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskEditorScreen(task: task)));
@@ -111,7 +98,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 onChanged: (v) =>
                     ref.read(taskFilterProvider.notifier).state = filter.copyWith(search: v),
               )
-            : Text(_view == TaskView.week ? 'Week' : _currentTitle()),
+            : Text(_currentTitle()),
         actions: [
           if (_searching)
             IconButton(
@@ -157,7 +144,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                   (TaskView.list, 'List', Icons.view_list_outlined),
                   (TaskView.calendar, 'Calendar', Icons.calendar_month_outlined),
                   (TaskView.matrix, 'Matrix', Icons.grid_view_outlined),
-                  (TaskView.week, 'Week', Icons.view_week_outlined),
                 ])
                   _menuItem('view:${view.name}', _view == view ? Icons.check : icon, label),
                 const PopupMenuDivider(),
@@ -178,6 +164,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton(
+        heroTag: 'add on tasks',
         onPressed: () => QuickAddSheet.show(context),
         tooltip: 'New task',
         child: const Icon(Icons.add),
@@ -195,7 +182,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               onRefresh: () => ref.read(tasksControllerProvider.notifier).refresh(),
               child: switch (_view) {
                 TaskView.calendar => CalendarView(onTap: _openEditor, onToggle: _toggle),
-                TaskView.week => WeekView(onTap: _openEditor, onToggle: _toggle),
                 _ => MatrixView(onTap: _openEditor, onToggle: _toggle),
               },
             );

@@ -11,15 +11,21 @@ import '../../providers/tasks_provider.dart';
 import '../../providers/today_provider.dart';
 import 'task_editor_screen.dart';
 
+/// Where a task is being added from, which says what goes without saying: the
+/// list being looked at among the tasks, the day on the Today page.
+enum QuickAddFrom { tasks, today, elsewhere }
+
 /// One line per task, read by [parseQuickAdd]. It stays open for the next one.
 class QuickAddSheet extends ConsumerStatefulWidget {
-  const QuickAddSheet({super.key});
+  const QuickAddSheet({super.key, this.from = QuickAddFrom.tasks});
+  final QuickAddFrom from;
 
-  static Future<void> show(BuildContext context) => showModalBottomSheet<void>(
+  static Future<void> show(BuildContext context, {QuickAddFrom from = QuickAddFrom.tasks}) =>
+      showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
-        builder: (_) => const QuickAddSheet(),
+        builder: (_) => QuickAddSheet(from: from),
       );
 
   @override
@@ -45,10 +51,12 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
     final QuickAdd read =
         parseQuickAdd(_line.text, now, <String>[for (final l in lists) l.name]);
     // What names no day would vanish from the Today list as soon as it was added.
-    final String? date = read.date ??
-        (ref.read(taskFilterProvider).horizon == 'today' ? Dates.ymd(now) : null);
+    final bool tasks = widget.from == QuickAddFrom.tasks;
+    final bool forToday = widget.from == QuickAddFrom.today ||
+        (tasks && ref.read(taskFilterProvider).horizon == 'today');
+    final String? date = read.date ?? (forToday ? Dates.ymd(now) : null);
     // The list being looked at, if it is one that is still there.
-    final String? shown = ref.read(selectedListIdProvider);
+    final String? shown = tasks ? ref.read(selectedListIdProvider) : null;
     final list = lists.where((l) => l.name == read.list).firstOrNull ??
         lists.where((l) => l.id == shown).firstOrNull;
 

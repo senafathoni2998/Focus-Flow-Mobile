@@ -140,7 +140,7 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
         const SizedBox(height: 16),
         if (_selected == null)
           Text('Pick a day to see its tasks.',
-              style: TextStyle(color: scheme.outline))
+              style: TextStyle(color: scheme.onSurfaceVariant))
         else ...[
           Text(
             '${_selected!.day} ${_monthName(_selected!.month)}',
@@ -148,7 +148,7 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
           ),
           const SizedBox(height: 8),
           if (selectedTasks.isEmpty)
-            Text('Nothing due this day.', style: TextStyle(color: scheme.outline))
+            Text('Nothing due this day.', style: TextStyle(color: scheme.onSurfaceVariant))
           else
             for (final t in selectedTasks) ...[
               TaskRow(

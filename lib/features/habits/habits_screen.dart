@@ -39,6 +39,7 @@ class HabitsScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Habits')),
       floatingActionButton: FloatingActionButton(
+        heroTag: 'add habit',
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const HabitEditorScreen()),
         ),
@@ -165,12 +166,12 @@ class _HabitCard extends ConsumerWidget {
             Row(
               children: [
                 IconButton.filledTonal(
-                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Decrease ${habit.name}',
                   onPressed: () => saveCheckIn(context, () => ctrl.checkIn(habit.id, delta: -1)),
                   icon: const Icon(Icons.remove),
                 ),
                 IconButton.filledTonal(
-                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Increase ${habit.name}',
                   onPressed: () => saveCheckIn(context, () => ctrl.checkIn(habit.id, delta: 1)),
                   icon: const Icon(Icons.add),
                 ),
@@ -178,6 +179,9 @@ class _HabitCard extends ConsumerWidget {
             )
           else
             IconButton(
+              tooltip: s.todayDone
+                  ? 'Undo today: ${habit.name}'
+                  : 'Mark done today: ${habit.name}',
               iconSize: 34,
               onPressed: () => saveCheckIn(context, () => ctrl.checkIn(habit.id, delta: s.todayDone ? -1 : 1)),
               icon: Icon(

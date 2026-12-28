@@ -5,8 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/date_format.dart';
-import '../../core/offline/queue_flusher.dart';
 import '../../core/recurrence.dart';
+import '../../core/theme.dart';
 import '../../core/week.dart';
 import '../../models/task.dart';
 import '../../providers/dashboard_provider.dart';
@@ -89,21 +89,9 @@ class _WeekViewState extends ConsumerState<WeekView> {
     });
     unawaited(announceChange(
       context,
-      TaskChange(
-        Future.wait(changes.map((TaskChange c) => c.done)).then((List<Changed> done) => (
-              outcome: done.any((Changed c) => c.outcome == SubmitOutcome.deferred)
-                  ? SubmitOutcome.deferred
-                  : SubmitOutcome.sent,
-              recurred: false,
-              canUndo: done.every((Changed c) => c.canUndo),
-            )),
-        () async {
-          if (mounted) setState(() => _moved = <String, (DateTime, String)>{});
-          for (final TaskChange c in changes.reversed) {
-            await c.undo();
-          }
-        },
-      ),
+      asOne(changes, undoing: () {
+        if (mounted) setState(() => _moved = <String, (DateTime, String)>{});
+      }),
       moves.length == 1 ? 'Moved "${moves.single.task.title}"' : 'Moved ${moves.length} tasks',
     ));
   }
@@ -140,12 +128,12 @@ class _WeekViewState extends ConsumerState<WeekView> {
       child: Material(
         type: MaterialType.transparency,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
           side: BorderSide(color: scheme.outlineVariant),
         ),
         child: InkWell(
           onTap: () => widget.onTap(task),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
             child: Row(
@@ -261,7 +249,8 @@ class _WeekViewState extends ConsumerState<WeekView> {
         Align(
           alignment: Alignment.centerRight,
           child: FilledButton.tonalIcon(
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+            style: AppTheme.tonal(context).copyWith(
+                minimumSize: const WidgetStatePropertyAll<Size>(Size(0, 48))),
             onPressed: () => _arrange(week, today),
             icon: const Icon(Icons.auto_fix_high),
             label: const Text('Arrange'),

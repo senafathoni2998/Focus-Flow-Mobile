@@ -152,10 +152,7 @@ class _HabitDetailScreenState extends ConsumerState<HabitDetailScreen> {
     final double amount = habit.recent![key] ?? 0;
     final double target = habit.isAmount ? habit.targetAmount ?? 1 : 1;
     final bool done = amount >= target;
-    // As `isScheduledDay` on the web. Sunday is 0 there.
-    final bool scheduled = habit.frequencyType == 'weekly' ||
-        habit.weekdays.isEmpty ||
-        habit.weekdays.contains(day.weekday % 7);
+    final bool scheduled = habit.isScheduledOn(day);
 
     final Color color = semanticColor(habit.color);
     final Color? fill = done

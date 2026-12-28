@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/dashboard_provider.dart';
 import '../../providers/session_provider.dart';
@@ -134,6 +135,7 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
               else ...[
                 Expanded(
                   child: FilledButton.tonalIcon(
+                    style: AppTheme.tonal(context),
                     onPressed: s.phase == FocusPhase.running ? ctrl.pause : ctrl.resume,
                     icon: Icon(s.phase == FocusPhase.running ? Icons.pause : Icons.play_arrow),
                     label: Text(s.phase == FocusPhase.running ? 'Pause' : 'Resume'),

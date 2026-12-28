@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/constants.dart';
 import '../../core/date_format.dart';
 import '../../core/offline/task_overlay.dart';
+import '../../core/theme.dart';
 import '../../models/task.dart';
 
 /// A single task row: completion toggle, title, and metadata (due date, priority,
@@ -18,14 +19,28 @@ class TaskCard extends StatelessWidget {
     this.subtaskDone = 0,
     this.subtaskTotal = 0,
     this.pending,
+    this.today,
+    this.onTodayPage = false,
+    this.listName,
+    this.trailing,
   });
 
   final Task task;
 
+  /// The day it is. Without it the clock is asked.
+  final DateTime? today;
+
+  /// See [TaskRow.onTodayPage].
+  final bool onTodayPage;
+  final String? listName;
+
+  /// A button at the end of the row.
+  final Widget? trailing;
+
   /// Set when this row has an unsent write behind it. Null for the normal case.
   final PendingState? pending;
 
-  final VoidCallback onToggle;
+  final VoidCallback? onToggle;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
@@ -37,27 +52,34 @@ class TaskCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final now = DateTime.now();
+    final now = today ?? DateTime.now();
     final done = task.isTerminal;
     final overdue = task.dueDate != null &&
         task.dueDate!.isBefore(DateTime(now.year, now.month, now.day)) &&
         !done;
 
+    final bool dated = task.dueDate != null &&
+        !(onTodayPage && Dates.daysBetween(now, task.dueDate!) == 0);
+    final bool begun = onTodayPage && task.status == 'in-progress';
+    final int? estimate = onTodayPage ? task.timeEstimateMin : null;
+    final bool meta =
+        dated || begun || estimate != null || listName != null || _hasMeta;
+
     return Material(
-      color: scheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(12),
+      color: scheme.surfaceContainerLowest,
+      shape: AppTheme.card(scheme),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
+          padding: EdgeInsets.fromLTRB(4, 4, trailing == null ? 12 : 4, 4),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               IconButton(
+                tooltip: done ? 'Reopen ${task.title}' : 'Finish ${task.title}',
                 onPressed: onToggle,
-                visualDensity: VisualDensity.compact,
                 icon: Icon(
                   done ? Icons.check_circle : Icons.radio_button_unchecked,
                   color: done ? scheme.primary : scheme.outline,
@@ -67,13 +89,18 @@ class TaskCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 12),
                     Row(
+                      // With the first line of a title that takes two.
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (task.priority != 'none' && task.priority != 'medium')
                           Padding(
                             padding: const EdgeInsets.only(right: 6, top: 2),
-                            child: Icon(Icons.flag, size: 14, color: priorityColor(task.priority)),
+                            child: Icon(Icons.flag,
+                                size: 14,
+                                color: priorityColor(task.priority),
+                                semanticLabel: '${kPriorityLabels[task.priority]} priority'),
                           ),
                         // Before the title, so a row that has not reached the
                         // server is never mistaken for one that has. Failed is
@@ -106,19 +133,29 @@ class TaskCard extends StatelessWidget {
                         ),
                       ],
                     ),
-                    if (_hasMeta) ...[
+                    if (meta) ...[
                       const SizedBox(height: 6),
                       Wrap(
                         spacing: 8,
                         runSpacing: 4,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          if (task.dueDate != null)
+                          if (dated)
                             _MetaChip(
                               icon: Icons.event,
                               label: Dates.relativeDay(task.dueDate!, now),
                               color: overdue ? scheme.error : scheme.onSurfaceVariant,
                             ),
+                          if (begun)
+                            _MetaChip(
+                                icon: Icons.play_circle_outline,
+                                label: 'In progress',
+                                color: scheme.primary),
+                          if (estimate != null)
+                            _MetaChip(
+                                icon: Icons.timer_outlined,
+                                label: Dates.minutes(estimate),
+                                color: scheme.onSurfaceVariant),
                           if (task.isRecurring)
                             _MetaChip(
                                 icon: Icons.repeat,
@@ -136,6 +173,11 @@ class TaskCard extends StatelessWidget {
                                 color: subtaskDone == subtaskTotal
                                     ? scheme.primary
                                     : scheme.onSurfaceVariant),
+                          if (listName != null)
+                            _MetaChip(
+                                icon: Icons.folder_outlined,
+                                label: listName!,
+                                color: scheme.onSurfaceVariant),
                           for (final tag in task.tags.take(3))
                             _MetaChip(
                                 icon: Icons.label_outline,
@@ -150,10 +192,11 @@ class TaskCard extends StatelessWidget {
                         child: Text(note!,
                             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
                       ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 8),
                   ],
                 ),
               ),
+              if (trailing != null) trailing!,
             ],
           ),
         ),
@@ -162,7 +205,6 @@ class TaskCard extends StatelessWidget {
   }
 
   bool get _hasMeta =>
-      task.dueDate != null ||
       task.isRecurring ||
       task.reminders.isNotEmpty ||
       subtaskTotal > 0 ||
@@ -182,7 +224,10 @@ class _MetaChip extends StatelessWidget {
       children: [
         Icon(icon, size: 13, color: color),
         const SizedBox(width: 3),
-        Text(label, style: TextStyle(fontSize: 12, color: color)),
+        Flexible(
+          child: Text(label,
+              overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: color)),
+        ),
       ],
     );
   }

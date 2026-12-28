@@ -127,6 +127,11 @@ class Habit {
 
   bool get isAmount => goalType == 'amount';
 
+  /// Whether it is to be done on [day], as `isScheduledDay` on the web: a weekly
+  /// one any day, a daily one on its weekdays, of which Sunday is 0.
+  bool isScheduledOn(DateTime day) =>
+      frequencyType != 'daily' || weekdays.isEmpty || weekdays.contains(day.weekday % 7);
+
   factory Habit.fromJson(Map<String, dynamic> j) => Habit(
         id: asString(j['id']),
         name: asString(j['name']),

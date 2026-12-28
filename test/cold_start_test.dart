@@ -14,6 +14,7 @@ import 'package:focusflow_mobile/core/token_storage.dart';
 import 'package:focusflow_mobile/features/auth/login_screen.dart';
 import 'package:focusflow_mobile/features/focus/focus_screen.dart';
 import 'package:focusflow_mobile/features/shell/home_shell.dart';
+import 'package:focusflow_mobile/features/tasks/tasks_screen.dart';
 import 'package:focusflow_mobile/models/focus_session.dart';
 import 'package:focusflow_mobile/models/kept_focus.dart';
 import 'package:focusflow_mobile/providers/providers.dart';
@@ -139,6 +140,22 @@ class _RecordingClient extends ApiClient {
   }
 }
 
+/// A text on the Tasks tab, which lists everything, whatever tab is in front.
+Finder inTasks(String text) => find.descendant(
+      of: find.byType(TasksScreen, skipOffstage: false),
+      matching: find.text(text, skipOffstage: false),
+      skipOffstage: false,
+    );
+
+/// Open one of the pages under More.
+Future<void> openMore(WidgetTester tester, String page) async {
+  await tester.tap(find.text('More').last);
+  await tester.pump(const Duration(seconds: 1));
+  await tester.tap(find.text(page).last);
+  await tester.pump(const Duration(seconds: 1));
+  await tester.pump(const Duration(seconds: 1));
+}
+
 void main() {
   late List<String> sent;
 
@@ -180,6 +197,8 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
 
+    await tester.pump(const Duration(seconds: 1));
+
     expect(find.byType(HomeShell), findsOneWidget);
     expect(sent, contains('$_saved/api/v1/tasks'));
     expect(sent.where((String url) => !url.startsWith(_saved)), isEmpty);
@@ -214,9 +233,9 @@ void main() {
 
     expect(sent, contains('$_saved/api/v1/tasks/t2')); // the change went out
     expect(sent.where((String url) => url.endsWith('/tasks')), hasLength(1));
-    expect(find.text('Call the bank'), findsOneWidget);
-    expect(find.text('Buy milk'), findsOneWidget);
-    expect(find.text('Water the plants'), findsOneWidget);
+    expect(inTasks('Call the bank'), findsOneWidget);
+    expect(inTasks('Buy milk'), findsOneWidget);
+    expect(inTasks('Water the plants'), findsOneWidget);
   });
 
   testWidgets('leaves room for the status bar once, also under the line about being offline',
@@ -276,8 +295,7 @@ void main() {
     await tester.tap(find.text('Habits'));
     await tester.pump(const Duration(seconds: 1));
     expect(find.byTooltip('New habit'), findsOneWidget);
-    await tester.tap(find.text('Goals'));
-    await tester.pump(const Duration(seconds: 1));
+    await openMore(tester, 'Goals');
     expect(find.byTooltip('New goal'), findsOneWidget);
   });
 
@@ -310,12 +328,12 @@ void main() {
 
     testWidgets('it asks what changed, and shows it', (WidgetTester tester) async {
       await open(tester);
-      expect(find.text('Bank'), findsOneWidget);
+      expect(inTasks('Bank'), findsOneWidget);
       await go(tester, away);
 
       expect(sent, contains('$_saved/api/v1/sync'));
       expect(sent, isNot(contains('$_saved/api/v1/tasks')));
-      expect(find.text('Call the bank'), findsOneWidget);
+      expect(inTasks('Call the bank'), findsOneWidget);
     });
 
     testWidgets('it sends what could not be sent before', (WidgetTester tester) async {
@@ -341,13 +359,21 @@ void main() {
 
     for (final (String tab, String path) in <(String, String)>[
       ('Habits', '/habits'),
+      ('Today', '/analytics'),
+      ('Today', '/habits'),
+      ('Upcoming', '/analytics'),
       ('Goals', '/goals'),
-      ('Stats', '/analytics'),
+      ('Overview', '/analytics'),
+      ('Settings', '/auth/me'),
     ]) {
-      testWidgets('$tab loads again: the server works those out', (WidgetTester tester) async {
+      testWidgets('$tab loads $path again: the server works that out', (WidgetTester tester) async {
         await open(tester);
-        await tester.tap(find.text(tab).last);
-        await tester.pump(const Duration(seconds: 1));
+        if (<String>['Goals', 'Overview', 'Settings'].contains(tab)) {
+          await openMore(tester, tab);
+        } else {
+          await tester.tap(find.text(tab).last);
+          await tester.pump(const Duration(seconds: 1));
+        }
         sent.clear();
         await go(tester, away);
 
@@ -378,8 +404,7 @@ void main() {
 
       Future<void> openGoalsAt(WidgetTester tester, DateTime start) async {
         await openAt(tester, start);
-        await tester.tap(find.text('Goals').last);
-        await tester.pump(const Duration(seconds: 1));
+        await openMore(tester, 'Goals');
         expect(find.text('1d left'), findsOneWidget);
         expect(dueOnHomeScreen, <int>[0]);
         sent.clear();
@@ -387,7 +412,7 @@ void main() {
 
       Color? colorOf(Text text) => text.style!.color;
       ColorScheme colors(WidgetTester tester) =>
-          Theme.of(tester.element(find.byType(HomeShell))).colorScheme;
+          Theme.of(tester.element(find.byType(HomeShell, skipOffstage: false))).colorScheme;
 
       void expectTheNextDay(WidgetTester tester) {
         expect(colorOf(tester.widget(find.text('Due today'))), colors(tester).onSurfaceVariant);
@@ -419,6 +444,8 @@ void main() {
             ..devicePixelRatio = 1;
           addTearDown(tester.view.reset);
           await openAt(tester, DateTime(2026, 12, 31, 22));
+          await tester.tap(find.text('Tasks').last);
+          await tester.pumpAndSettle();
           await tester.tap(find.byTooltip('More options'));
           await tester.pumpAndSettle();
           await tester.tap(find.byIcon(Icons.calendar_month_outlined).last);
@@ -464,7 +491,7 @@ void main() {
     keystore.ready.complete();
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.text('Goals').last);
+    await tester.tap(find.text('Habits').last);
     await tester.pump(const Duration(seconds: 1));
     sent.clear();
     await tester.tap(find.text('Tasks').last);
@@ -475,6 +502,34 @@ void main() {
         '$_saved/api/v1/$path',
     ]));
   });
+
+  for (final (String where, List<String> paths) in <(String, List<String>)>[
+    ('Today', <String>['tasks', 'lists', 'tags', 'habits', 'analytics', 'auth/me']),
+    ('Upcoming', <String>['tasks', 'lists', 'tags', 'analytics', 'auth/me']),
+    ('Habits', <String>['habits']),
+    ('Goals', <String>['goals']),
+    ('Overview', <String>['analytics', 'auth/me']),
+    ('Settings', <String>['auth/me']),
+  ]) {
+    testWidgets('going to $where asks for what it shows', (WidgetTester tester) async {
+      final _LateKeystore keystore = _LateKeystore(token: 'bearer');
+      await launch(tester, keystore);
+      keystore.ready.complete();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      final bool page = <String>['Goals', 'Overview', 'Settings'].contains(where);
+      // From elsewhere, for the one in front is not gone to.
+      await tester.tap(find.text(page ? 'More' : 'Tasks').last);
+      await tester.pump(const Duration(seconds: 1));
+      sent.clear();
+      await tester.tap(find.text(where).last);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(sent,
+          containsAll(<String>[for (final String path in paths) '$_saved/api/v1/$path']));
+    });
+  }
 
   testWidgets('asks for no tasks while nobody is signed in', (WidgetTester tester) async {
     final _LateKeystore keystore = _LateKeystore();

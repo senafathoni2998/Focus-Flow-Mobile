@@ -5,11 +5,14 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/date_format.dart';
+import '../../core/theme.dart';
+import '../../core/offline/queue_flusher.dart';
 import '../../core/offline/task_overlay.dart' show PendingState;
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/today_provider.dart';
+import '../../widgets/common.dart';
 import 'task_card.dart';
 
 /// At the end of a list: how many are left out because they cannot start yet.
@@ -26,6 +29,37 @@ class LaterLine extends ConsumerWidget {
     );
   }
 }
+
+/// Tick a task off, or open it again. A tick can be taken back for a moment.
+Future<void> toggleTask(BuildContext context, WidgetRef ref, Task task) async {
+  final TasksController tasks = ref.read(tasksControllerProvider.notifier);
+  if (!task.isTerminal) {
+    return announceChange(context, tasks.finish(task.id), 'Finished "${task.title}"');
+  }
+  try {
+    final SubmitOutcome outcome = await tasks.update(task.id, {'status': 'todo'});
+    if (outcome == SubmitOutcome.deferred && context.mounted) showOfflineSaved(context);
+  } catch (e) {
+    if (context.mounted) showError(context, e);
+  }
+}
+
+/// Several changes as one, with one way back. [undoing] is told first.
+TaskChange asOne(List<TaskChange> changes, {VoidCallback? undoing}) => TaskChange(
+      Future.wait(changes.map((TaskChange c) => c.done)).then((List<Changed> done) => (
+            outcome: done.any((Changed c) => c.outcome == SubmitOutcome.deferred)
+                ? SubmitOutcome.deferred
+                : SubmitOutcome.sent,
+            recurred: false,
+            canUndo: done.every((Changed c) => c.canUndo),
+          )),
+      () async {
+        undoing?.call();
+        for (final TaskChange c in changes.reversed) {
+          await c.undo();
+        }
+      },
+    );
 
 /// Counts the snack bars, so that a late answer about one task does not take the
 /// place of what is said about the next.
@@ -99,11 +133,20 @@ class TaskRow extends ConsumerWidget {
     this.note,
     this.subtaskDone = 0,
     this.subtaskTotal = 0,
+    this.onTodayPage = false,
+    this.listName,
   });
 
   final Task task;
   final VoidCallback onTap;
-  final VoidCallback onToggle;
+
+  /// Null: it cannot be ticked just now.
+  final VoidCallback? onToggle;
+
+  /// As the Today page shows it: no date on what is due today, what it takes and
+  /// which list it is on, and a button for another day, as on the web.
+  final bool onTodayPage;
+  final String? listName;
   final PendingState? pending;
   final String? note;
   final int subtaskDone;
@@ -134,21 +177,23 @@ class TaskRow extends ConsumerWidget {
     ));
   }
 
-  Widget _behind(Color color, IconData icon, Alignment side) => Container(
+  Widget _behind(Color color, Color ink, IconData icon, Alignment side) => Container(
         alignment: side,
         padding: const EdgeInsets.symmetric(horizontal: 20),
         decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(12)),
-        child: Icon(icon, color: Colors.white),
+        child: Icon(icon, color: ink),
       );
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final AppColors colors = AppColors.of(context);
+    final DateTime today = ref.watch(todayProvider);
     return Dismissible(
       key: ValueKey<String>('swipe-${task.id}'),
       direction: task.isTerminal ? DismissDirection.endToStart : DismissDirection.horizontal,
-      background: _behind(const Color(0xFF10B981), Icons.check, Alignment.centerLeft),
-      secondaryBackground: _behind(scheme.primary, Icons.event, Alignment.centerRight),
+      background: _behind(colors.success, colors.onSuccess, Icons.check, Alignment.centerLeft),
+      secondaryBackground:
+          _behind(colors.fill, colors.onFill, Icons.event, Alignment.centerRight),
       // Never dismissed: the card goes, or stays, as the task does.
       confirmDismiss: (DismissDirection way) async {
         if (way == DismissDirection.startToEnd) {
@@ -172,6 +217,17 @@ class TaskRow extends ConsumerWidget {
           note: note,
           subtaskDone: subtaskDone,
           subtaskTotal: subtaskTotal,
+          today: today,
+          onTodayPage: onTodayPage,
+          listName: listName,
+          trailing: !onTodayPage || task.isTerminal
+              ? null
+              : IconButton(
+                  tooltip: 'Move "${task.title}"',
+                  onPressed: () => unawaited(_menu(context, ref, all: false)),
+                  icon: Icon(Icons.event_outlined,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant),
+                ),
           onTap: onTap,
           onToggle: onToggle,
           onLongPress: () => unawaited(_menu(context, ref, all: true)),

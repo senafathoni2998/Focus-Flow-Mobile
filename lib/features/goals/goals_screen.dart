@@ -24,6 +24,7 @@ class GoalsScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Goals')),
       floatingActionButton: FloatingActionButton(
+        heroTag: 'add goal',
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const GoalEditorScreen()),
         ),
@@ -158,7 +159,7 @@ class _GoalCard extends ConsumerWidget {
                 child: LinearProgressIndicator(
                   value: (p.percent / 100).clamp(0.0, 1.0),
                   minHeight: 8,
-                  backgroundColor: scheme.surfaceContainer,
+                  backgroundColor: scheme.surfaceContainerHighest,
                   valueColor: AlwaysStoppedAnimation(color),
                 ),
               ),
@@ -209,13 +210,13 @@ class _GoalCard extends ConsumerWidget {
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 IconButton.filledTonal(
-                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Decrease ${goal.title}',
                   onPressed: () => run(() => ctrl.adjustProgress(goal.id, goal.isNumeric ? -1 : -10)),
                   icon: const Icon(Icons.remove),
                 ),
                 const SizedBox(width: 8),
                 IconButton.filledTonal(
-                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Increase ${goal.title}',
                   onPressed: () => run(() => ctrl.adjustProgress(goal.id, goal.isNumeric ? 1 : 10)),
                   icon: const Icon(Icons.add),
                 ),

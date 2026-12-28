@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/theme.dart';
 import '../../models/dashboard.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/dashboard_provider.dart';
@@ -16,6 +17,8 @@ class DashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(dashboardControllerProvider);
     final user = ref.watch(authControllerProvider).user;
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final AppColors colors = AppColors.of(context);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Overview'), actions: [SearchScreen.button(context)]),
@@ -43,20 +46,20 @@ class DashboardScreen extends ConsumerWidget {
               // Each row as high as the text in it, which can be set to twice its size.
               for (final (left, right) in [
                 (
-                  _StatTile(label: 'Overdue', value: '${d.overdue}', icon: Icons.warning_amber_rounded, color: Colors.red),
-                  _StatTile(label: 'Due today', value: '${d.dueToday}', icon: Icons.today, color: Colors.orange),
+                  _StatTile(label: 'Overdue', value: '${d.overdue}', icon: Icons.warning_amber_rounded, color: scheme.error),
+                  _StatTile(label: 'Due today', value: '${d.dueToday}', icon: Icons.today, color: colors.warning),
                 ),
                 (
-                  _StatTile(label: 'To do', value: '${d.statusCount('todo')}', icon: Icons.radio_button_unchecked, color: Colors.blue),
-                  _StatTile(label: 'In progress', value: '${d.statusCount('in-progress')}', icon: Icons.timelapse, color: Colors.indigo),
+                  _StatTile(label: 'To do', value: '${d.statusCount('todo')}', icon: Icons.radio_button_unchecked, color: scheme.primary),
+                  _StatTile(label: 'In progress', value: '${d.statusCount('in-progress')}', icon: Icons.timelapse, color: scheme.primary),
                 ),
                 (
-                  _StatTile(label: 'Done today', value: '${d.completedToday}', icon: Icons.check_circle, color: Colors.green),
-                  _StatTile(label: 'Done this week', value: '${d.completedThisWeek}', icon: Icons.event_available, color: Colors.teal),
+                  _StatTile(label: 'Done today', value: '${d.completedToday}', icon: Icons.check_circle, color: colors.success),
+                  _StatTile(label: 'Done this week', value: '${d.completedThisWeek}', icon: Icons.event_available, color: colors.success),
                 ),
                 (
-                  _StatTile(label: 'Focus (7d)', value: _hm(d.focusMinutesThisWeek), icon: Icons.timer, color: Colors.purple),
-                  _StatTile(label: 'Active goals', value: '${d.activeGoals}', icon: Icons.flag, color: Colors.pink),
+                  _StatTile(label: 'Focus (7d)', value: _hm(d.focusMinutesThisWeek), icon: Icons.timer, color: scheme.primary),
+                  _StatTile(label: 'Active goals', value: '${d.activeGoals}', icon: Icons.flag, color: scheme.primary),
                 ),
               ]) ...[
                 IntrinsicHeight(
@@ -145,7 +148,7 @@ class _ProgressBanner extends StatelessWidget {
             child: LinearProgressIndicator(
               value: ratio,
               minHeight: 10,
-              backgroundColor: scheme.surfaceContainer,
+              backgroundColor: scheme.surfaceContainerHighest,
             ),
           ),
           const SizedBox(height: 8),

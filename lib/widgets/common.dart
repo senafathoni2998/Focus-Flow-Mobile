@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../core/theme.dart';
+
 /// Shared small UI helpers used across screens.
 
 void showError(BuildContext context, Object error) {
@@ -46,6 +48,7 @@ class ErrorRetry extends StatelessWidget {
             Text(message, textAlign: TextAlign.center),
             const SizedBox(height: 16),
             FilledButton.tonalIcon(
+              style: AppTheme.tonal(context),
               onPressed: onRetry,
               icon: const Icon(Icons.refresh),
               label: const Text('Retry'),
@@ -98,8 +101,8 @@ class SoftCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Material(
-      color: scheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(14),
+      color: scheme.surfaceContainerLowest,
+      shape: AppTheme.card(scheme),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -126,7 +129,9 @@ Future<bool> confirmDialog(
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         FilledButton(
           style: destructive
-              ? FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error)
+              ? FilledButton.styleFrom(
+                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                  foregroundColor: Theme.of(ctx).colorScheme.onError)
               : null,
           onPressed: () => Navigator.pop(ctx, true),
           child: Text(confirmLabel),

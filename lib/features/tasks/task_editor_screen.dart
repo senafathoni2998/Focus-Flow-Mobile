@@ -349,6 +349,8 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
               return ChoiceChip(
                 label: Text(kPriorityLabels[p]!),
                 selected: selected,
+                // The tick would lie over the flag.
+                showCheckmark: false,
                 avatar: Icon(Icons.flag, size: 16, color: priorityColor(p)),
                 onSelected: (_) => setState(() => _priority = p),
               );

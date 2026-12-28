@@ -111,6 +111,8 @@ Map<String, dynamic> applyPatchToTaskJson(
   }
   if (body.containsKey('description')) out['description'] = body['description'];
   if (body.containsKey('priority') && body['priority'] is String) {
+    // The rank goes with the word, and the one held is that of the old word.
+    if (body['priority'] != out['priority']) out['priorityRank'] = null;
     out['priority'] = body['priority'];
   }
   if (body.containsKey('status') && body['status'] is String) {
@@ -236,6 +238,13 @@ List<Task> applyQueue(
           final Map<String, dynamic>? body = op.body;
           if (i < 0 || body == null) break;
           rows[i] = applyPatchToTaskJson(rows[i], body);
+          // As the server does it: finished when it first became so.
+          if (body['status'] == 'completed') {
+            rows[i]['completedAt'] ??=
+                DateTime.fromMillisecondsSinceEpoch(op.createdAtMs).toUtc().toIso8601String();
+          } else if (body['status'] is String) {
+            rows[i]['completedAt'] = null;
+          }
         }
 
       case OpKind.completeTask:

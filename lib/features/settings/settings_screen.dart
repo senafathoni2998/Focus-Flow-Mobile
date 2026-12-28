@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/auth_provider.dart';
@@ -12,17 +13,39 @@ import 'account_section.dart';
 import 'day_hours_section.dart';
 import 'focus_settings_section.dart';
 
-class SettingsScreen extends ConsumerWidget {
-  const SettingsScreen({super.key});
+class SettingsScreen extends ConsumerStatefulWidget {
+  const SettingsScreen({super.key, this.toHours = false});
+
+  /// Open at "Hours a day", for who comes from the Upcoming page.
+  final bool toHours;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  final GlobalKey _hours = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.toHours) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final BuildContext? hours = _hours.currentContext;
+      if (hours != null) Scrollable.ensureVisible(hours);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final user = ref.watch(authControllerProvider).user;
     final baseUrl = ref.watch(apiBaseProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
+        // All of it is built, or there would be nothing yet to scroll to.
+        scrollCacheExtent: widget.toHours ? const ScrollCacheExtent.pixels(5000) : null,
         children: [
           const SizedBox(height: 8),
           _SectionHeader('Account'),
@@ -37,7 +60,7 @@ class SettingsScreen extends ConsumerWidget {
           // What was typed belongs to the account it was typed in.
           FocusSettingsSection(key: ValueKey<String?>(user?.id)),
           const Divider(),
-          _SectionHeader('Hours a day'),
+          _SectionHeader('Hours a day', key: _hours),
           DayHoursSection(key: ValueKey<String>('hours ${user?.id}')),
           const Divider(),
           _SectionHeader('Data'),
@@ -161,7 +184,7 @@ class SettingsScreen extends ConsumerWidget {
 }
 
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.text);
+  const _SectionHeader(this.text, {super.key});
   final String text;
   @override
   Widget build(BuildContext context) {
@@ -286,7 +309,8 @@ Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(null), child: const Text('Cancel')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: scheme.error),
+            style: FilledButton.styleFrom(
+                backgroundColor: scheme.error, foregroundColor: scheme.onError),
             onPressed: () {
               final v = controller.text;
               Navigator.of(ctx).pop(v.trim().isEmpty ? null : v);

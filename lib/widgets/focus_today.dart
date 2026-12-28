@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/date_format.dart';
+import '../core/theme.dart';
 import '../providers/dashboard_provider.dart';
 import '../providers/session_provider.dart';
 import '../providers/today_provider.dart';
@@ -39,6 +40,7 @@ class FocusToday extends ConsumerWidget {
               child: LinearProgressIndicator(
                 value: (done / goal).clamp(0.0, 1.0),
                 minHeight: 6,
+                color: left > 0 ? null : AppColors.of(context).success,
                 borderRadius: BorderRadius.circular(3),
               ),
             ),

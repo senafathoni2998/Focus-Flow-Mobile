@@ -7,6 +7,7 @@ import '../../providers/dashboard_provider.dart';
 import '../../providers/session_provider.dart';
 import '../../widgets/focus_today.dart';
 import '../../providers/filter_provider.dart';
+import 'spiral.dart';
 
 /// Pomodoro timer.
 ///
@@ -53,7 +54,7 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
     final idle = s.phase == FocusPhase.idle;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Focus')),
+      appBar: AppBar(title: const Text('Focus timer')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         children: [
@@ -70,38 +71,41 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
           const SizedBox(height: 28),
 
           Center(
-            child: SizedBox(
-              width: 220,
-              height: 220,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  SizedBox.expand(
-                    child: CircularProgressIndicator(
-                      value: s.progress,
-                      strokeWidth: 10,
-                      backgroundColor: scheme.surfaceContainerHighest,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 220),
+              child: AspectRatio(
+                aspectRatio: 1,
+                // Or everything else that moves on the screen paints it again.
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    key: const ValueKey<String>('spiral'),
+                    painter: SpiralPainter(
+                      part: s.progress,
+                      line: scheme.outlineVariant,
+                      // As on the web: a break has the colour of what is done.
+                      done: s.type == 'pomodoro'
+                          ? scheme.primary
+                          : AppColors.of(context).success,
                     ),
                   ),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _mmss(s.remaining),
-                        style: const TextStyle(
-                          fontSize: 46,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      Text(kFocusLabels[s.type] ?? s.type,
-                          style: TextStyle(color: scheme.outline)),
-                    ],
-                  ),
-                ],
+                ),
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              _mmss(s.remaining),
+              style: const TextStyle(
+                fontSize: 46,
+                fontWeight: FontWeight.w600,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          Text(kFocusLabels[s.type] ?? s.type,
+              textAlign: TextAlign.center, style: TextStyle(color: scheme.outline)),
           const SizedBox(height: 28),
 
           if (s.type == 'pomodoro')

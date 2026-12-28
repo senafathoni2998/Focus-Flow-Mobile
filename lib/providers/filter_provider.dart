@@ -67,6 +67,11 @@ int _cmpNullableDate(DateTime? a, DateTime? b) {
   return a.compareTo(b);
 }
 
+/// Lines of quick add that the server refused, each with why, until its field is
+/// empty and can take one back.
+final refusedLinesProvider =
+    StateProvider<List<(String, String)>>((ref) => const <(String, String)>[]);
+
 /// Server truth with every pending write folded on top. EVERY task reader
 /// watches this, never `tasksControllerProvider` directly.
 ///

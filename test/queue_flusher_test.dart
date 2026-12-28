@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:focusflow_mobile/core/api_exception.dart';
 import 'package:focusflow_mobile/core/offline/queue_flusher.dart';
@@ -1271,5 +1272,78 @@ void main() {
     await next;
     await settle();
     expect(transport.sent, hasLength(1));
+  });
+
+  group('a connection that could not be made', () {
+    const TransportResult refused = TransportResult(
+        status: null, hadResponse: false, message: 'refused', neverSent: true);
+
+    test('is not counted as a send, and is waited out all the same', () async {
+      flusher = build(<TransportResult>[refused]);
+      await flusher.setScope('u1');
+      await flusher.submit(mkOp('a', assigns: 'local_a'));
+      expect(flusher.doc.ops.single.attempts, 0);
+      expect(flusher.doc.ops.single.nextAtMs, greaterThan(now));
+      expect(flusher.state, FlushState.pausedOffline);
+      await flusher.flush();
+      expect(transport.sent, hasLength(1));
+    });
+
+    test('takes a delete and what was to take it back off together, when that '
+        'was asked while it was still trying', () async {
+      final GatedTransport gated = GatedTransport(refused);
+      flusher = build(<TransportResult>[ok()], via: gated);
+      await flusher.setScope('u1');
+      final QueuedOp delete =
+          mkOp('d', kind: OpKind.deleteTask, target: 't1', assigns: 'local_bin');
+      final Future<void> deleting = flusher.submit(delete);
+      await settle();
+      expect(gated.sent, hasLength(1));
+      await flusher.takeBack(
+          delete,
+          mkOp('r',
+              kind: OpKind.restoreTask,
+              target: 't1',
+              deps: <String>['local_bin'],
+              body: <String, dynamic>{'of': 'local_bin'}));
+      expect(flusher.doc.ops, hasLength(2));
+      gated.gate.complete();
+      await deleting;
+      expect(flusher.doc.ops, isEmpty);
+      // It was taken back, so nobody is to be told that it can't be.
+      expect(flusher.canTakeBack(delete), isTrue);
+    });
+
+    test('keeps its wait when another step is added to what did not go out', () async {
+      flusher = build(<TransportResult>[refused]);
+      await flusher.setScope('u1');
+      QueuedOp step(String id) => mkOp(id,
+          kind: OpKind.checkInHabit,
+          target: 'h1',
+          body: <String, dynamic>{'delta': 1, 'date': '2026-12-28'},
+          key: 'key_$id${'0' * 8}');
+      await flusher.submit(step('a'));
+      final int wait = flusher.doc.ops.single.nextAtMs;
+      await flusher.submit(step('b'));
+      await settle();
+      expect(flusher.doc.ops.single.body!['delta'], 2);
+      expect(flusher.doc.ops.single.nextAtMs, wait);
+      expect(transport.sent, hasLength(1));
+    });
+  });
+
+  // Which of dio's errors mean that not a byte of the request was written.
+  test('only a failure to open the connection counts as never sent', () {
+    final RequestOptions request = RequestOptions(path: '/tasks');
+    bool never(DioExceptionType type, [Object? error]) => ApiException.fromDio(
+        DioException(requestOptions: request, type: type, error: error)).neverConnected;
+    expect(never(DioExceptionType.connectionTimeout), isTrue);
+    expect(never(DioExceptionType.connectionError, const SocketException('refused')), isTrue);
+    // What dio makes of a connection closed before the answer.
+    expect(never(DioExceptionType.connectionError, const HttpException('closed')), isFalse);
+    // A write to a kept connection that has died.
+    expect(never(DioExceptionType.unknown, const SocketException('broken pipe')), isFalse);
+    expect(never(DioExceptionType.sendTimeout), isFalse);
+    expect(never(DioExceptionType.receiveTimeout), isFalse);
   });
 }

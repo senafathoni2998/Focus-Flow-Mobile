@@ -169,6 +169,28 @@ class TasksController extends ServerListController<Task> {
     return (await _queue.submit(op)).outcome;
   }
 
+  /// Whether this device is still to change the task [id] in a way that leaves a
+  /// version nobody can know before the server has done it. An edit made meanwhile
+  /// cannot name the version it goes on top of, and naming the old one had it
+  /// refused as changed somewhere else.
+  bool _versionComing(String id) {
+    String real(Object? v) => _queue.doc.idMap['$v'] ?? '$v';
+    final Task? task = _find(id);
+    final String? parent = task?.parentTaskId;
+    // A step is done again with its task, and goes and comes back with it.
+    final Set<String> its = <String>{real(id), if (parent != null) real(parent)};
+    return _queue.doc.ops.any((QueuedOp op) => switch (op.kind) {
+          OpKind.restoreTask => (op.body?['rows'] as List<dynamic>? ?? const <dynamic>[])
+              .any((dynamic row) => its.contains(real((row as Map)['id']))),
+          OpKind.reopenTask => its.contains(real(op.target)),
+          // One that repeats, which has something to take it back with.
+          OpKind.completeTask => op.assigns != null && its.contains(real(op.target)),
+          OpKind.deleteList => task?.listId != null && real(op.target) == real(task!.listId),
+          OpKind.deleteGoal => task?.goalId != null && real(op.target) == real(task!.goalId),
+          _ => false,
+        });
+  }
+
   /// [basedOn] is the version that was on screen when the edit STARTED. The
   /// server 409s if the row moved on since. Not the version held now: the list
   /// is brought up to date under an open form too, and an edit that claimed to
@@ -182,7 +204,8 @@ class TasksController extends ServerListController<Task> {
       kind: OpKind.updateTask,
       target: id,
       deps: _depsFor(id, body),
-      body: basedOn == null
+      // Then it goes without, and what somebody else changed meanwhile is written over.
+      body: basedOn == null || _versionComing(id)
           ? body
           : <String, dynamic>{...body, kPreconditionKey: basedOn.toUtc().toIso8601String()},
       // No key: PATCH /tasks/:id does not opt into idempotency and does not need
@@ -310,7 +333,23 @@ class TasksController extends ServerListController<Task> {
         ? _op(OpKind.moveTask, id,
             body: <String, dynamic>{'to': day == null ? null : Dates.ymd(day)})
         : _op(OpKind.updateTask, id, body: <String, dynamic>{'dueDate': _day(day)});
-    return _change(onto(to), onto(task?.dueDate));
+    // The server does not let a task start after it is due, and takes the start
+    // back with it, which the old date alone does not undo. Of a series the start
+    // moves along, and back again, by itself.
+    final DateTime? start = task?.startDate;
+    final bool pulled = !(task?.isRecurring ?? false) &&
+        start != null &&
+        to != null &&
+        start.isAfter(to);
+    return _change(
+      onto(to),
+      pulled
+          ? _op(OpKind.updateTask, id, body: <String, dynamic>{
+              'dueDate': _day(task!.dueDate),
+              'startDate': _day(start),
+            })
+          : onto(task?.dueDate),
+    );
   }
 }
 

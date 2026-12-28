@@ -5,6 +5,8 @@ import 'package:focusflow_mobile/core/api_exception.dart';
 import 'package:focusflow_mobile/core/offline/queue_op.dart';
 import 'package:focusflow_mobile/models/task.dart';
 import 'package:focusflow_mobile/providers/filter_provider.dart';
+import 'package:focusflow_mobile/providers/goals_provider.dart';
+import 'package:focusflow_mobile/providers/lists_provider.dart';
 import 'package:focusflow_mobile/providers/tasks_provider.dart';
 import 'package:focusflow_mobile/providers/write_queue_provider.dart';
 
@@ -203,7 +205,7 @@ void main() {
       expect(wrote(), <String>['POST /tasks/r1/complete?on=2026-12-28']);
     });
 
-    test('an older server answering after the undo was pressed drops it quietly', () async {
+    test('an older server answering after the undo was pressed says that it cannot', () async {
       server.old = true;
       final App app = await open();
       final void Function() answer = server.hold('/tasks/r1/complete');
@@ -213,7 +215,8 @@ void main() {
       answer();
       await change.done;
       await until(() => unsent(app).isEmpty, 'the queue to drain');
-      expect(app.read(deadOpsProvider), isEmpty);
+      expect(app.read(deadOpsProvider).single.errorMessage,
+          'Could not take back that this task was finished.');
       expect(wrote(), <String>['POST /tasks/r1/complete?on=2026-12-28']);
     });
 
@@ -425,7 +428,7 @@ void main() {
       expect(onServer('t1'), isNotNull);
     });
 
-    test('of a task that was gone already leaves no undo behind to fail', () async {
+    test('of a task that was gone already says that it cannot be had back', () async {
       final App app = await open();
       server.rows('tasks').removeWhere((Row t) => t['id'] == 't1'); // deleted on the web
       final void Function() answer = server.hold('/tasks/t1');
@@ -434,7 +437,8 @@ void main() {
       await change.undo();
       answer();
       await until(() => unsent(app).isEmpty, 'the queue to drain');
-      expect(app.read(deadOpsProvider), isEmpty);
+      expect(app.read(deadOpsProvider).single.errorMessage,
+          "The task was deleted, and this server can't bring it back.");
       expect(wrote(), <String>['DELETE /tasks/t1']);
     });
 
@@ -551,5 +555,179 @@ void main() {
         expect(onServer(id)!['title'], 'Renamed');
       });
     }
+  });
+
+  // Nothing was on the wire, so there is nothing of it to take back on the server.
+  group('a change for which no connection could be made', () {
+    for (final (String id, String what) in <(String, String)>[('t1', 'delete'), ('r1', 'series')]) {
+      test('is only taken off the queue when it is undone ($what)', () async {
+        server.old = true; // no trash, nothing to take a finished one back with
+        final App app = await open();
+        await server.down();
+        final TaskChange change =
+            what == 'delete' ? tasks(app).remove(id) : tasks(app).finish(id);
+        await change.done;
+        expect(unsent(app).single.attempts, 0);
+
+        await change.undo();
+        expect(unsent(app), isEmpty);
+        expect(shown(app, id), isNotNull);
+        expect(due(app, id), '2026-12-28');
+
+        await server.up();
+        await app.read(queueFlusherProvider).flush(force: true);
+        expect(wrote(), isEmpty);
+        expect(onServer(id)!['dueDate'], '2026-12-28');
+      });
+    }
+
+    test('but one that the server may have heard is followed by what takes it back', () async {
+      final App app = await open();
+      server.reachable = false; // takes the request, and hangs up
+      final TaskChange change = tasks(app).remove('t1');
+      await change.done;
+      expect(unsent(app).single.attempts, 1);
+      await change.undo();
+      expect(unsent(app).map((QueuedOp o) => o.kind),
+          <OpKind>[OpKind.deleteTask, OpKind.restoreTask]);
+    });
+  });
+
+  group('what cannot be taken back after all', () {
+    for (final (String id, String what, String why) in <(String, String, String)>[
+      ('t1', 'delete', "The task was deleted, and this server can't bring it back."),
+      ('r1', 'series', 'Could not take back that this task was finished.'),
+    ]) {
+      test('is said, not dropped ($what)', () async {
+        server.old = true;
+        final App app = await open();
+        server.reachable = false;
+        final TaskChange change =
+            what == 'delete' ? tasks(app).remove(id) : tasks(app).finish(id);
+        await change.done;
+        await change.undo();
+
+        await reconnect(app);
+        final QueuedOp dead = app.read(deadOpsProvider).single;
+        expect(dead.kind, what == 'delete' ? OpKind.restoreTask : OpKind.reopenTask);
+        expect(dead.errorMessage, why);
+      });
+    }
+  });
+
+  // The server counts each of these as a change of the task, and the phone cannot
+  // know the version that comes of it.
+  group('an edit made while this device is still to change the task', () {
+    Future<void> edit(App app, String id, DateTime? basedOn) => tasks(app)
+        .update(id, <String, dynamic>{'title': 'Renamed'}, basedOn: basedOn);
+
+    Future<void> taken(App app, String id) async {
+      await reconnect(app);
+      expect(app.read(deadOpsProvider), isEmpty);
+      expect(onServer(id)!['title'], 'Renamed');
+    }
+
+    for (final String id in <String>['t1', 's1']) {
+      test('is not refused after a delete and Undo ($id)', () async {
+        final App app = await open();
+        final DateTime basedOn = shown(app, id)!.updatedAt!;
+        server.reachable = false;
+        final TaskChange change = tasks(app).remove('t1');
+        await change.done;
+        await change.undo();
+        await edit(app, id, basedOn);
+        await taken(app, id);
+      });
+    }
+
+    test('is not refused after finishing a series and Undo', () async {
+      final App app = await open();
+      final DateTime basedOn = shown(app, 'r1')!.updatedAt!;
+      server.reachable = false;
+      final TaskChange change = tasks(app).finish('r1');
+      await change.done;
+      await change.undo();
+      await edit(app, 'r1', basedOn);
+      await taken(app, 'r1');
+    });
+
+    test('is not refused after finishing a series', () async {
+      final App app = await open();
+      final DateTime basedOn = shown(app, 'r1')!.updatedAt!;
+      server.reachable = false;
+      await tasks(app).finish('r1').done;
+      await edit(app, 'r1', basedOn);
+      await taken(app, 'r1');
+    });
+
+    for (final String kind in <String>['list', 'goal']) {
+      test('is not refused after its $kind is deleted', () async {
+        server
+          ..counts = true
+          ..put('${kind}s', <String, dynamic>{'id': 'x1', 'name': 'Work', 'title': 'Work'})
+          ..put('tasks', <String, dynamic>{'id': 't1', '${kind}Id': 'x1'});
+        final App app = await open();
+        if (kind == 'list') {
+          await until(() => app.read(listsControllerProvider).hasValue, 'the lists');
+        }
+        final DateTime basedOn = shown(app, 't1')!.updatedAt!;
+        server.reachable = false;
+        if (kind == 'list') {
+          await app.read(listsControllerProvider.notifier).delete('x1');
+        } else {
+          await app.read(goalsControllerProvider.notifier).delete('x1');
+        }
+        await edit(app, 't1', basedOn);
+        await taken(app, 't1');
+      });
+    }
+
+    test('is still refused when somebody else changed a task that nothing waits for', () async {
+      final App app = await open();
+      final DateTime basedOn = shown(app, 't1')!.updatedAt!;
+      server.reachable = false;
+      await tasks(app).finish('r1').done;
+      await edit(app, 't1', basedOn);
+      server.put('tasks', <String, dynamic>{'id': 't1', 'title': 'Changed on the web'});
+      await reconnect(app);
+      expect(app.read(deadOpsProvider).single.errorStatus, 409);
+    });
+  });
+
+  group('taking a move back', () {
+    String? start(App app, String id) =>
+        shown(app, id)?.startDate?.toIso8601String().substring(0, 10);
+
+    for (final (String id, String? due) in <(String, String?)>[
+      ('t1', '2026-12-28'),
+      ('r1', '2026-12-28'),
+      ('t1', null),
+    ]) {
+      test('gives $id its "Not before" back (due $due)', () async {
+        server.put('tasks',
+            <String, dynamic>{'id': id, 'startDate': '2026-12-27', 'dueDate': due});
+        final App app = await open();
+        final TaskChange change = tasks(app).move(id, DateTime(2026, 12, 20));
+        await change.done;
+        await change.undo();
+        await until(() => onServer(id)!['dueDate'] == (due ?? ''), 'the undo');
+        expect(onServer(id)!['startDate'], '2026-12-27');
+        expect(start(app, id), '2026-12-27');
+      });
+    }
+
+    test('leaves an edit made before the move acceptable', () async {
+      server.put('tasks', <String, dynamic>{'id': 't1', 'startDate': '2026-12-27'});
+      final App app = await open();
+      final DateTime basedOn = shown(app, 't1')!.updatedAt!;
+      final TaskChange change = tasks(app).move('t1', DateTime(2026, 12, 20));
+      await change.done;
+      await change.undo();
+      await until(() => onServer('t1')!['dueDate'] == '2026-12-28' && unsent(app).isEmpty,
+          'the undo');
+      await tasks(app).update('t1', <String, dynamic>{'title': 'Renamed'}, basedOn: basedOn);
+      expect(app.read(deadOpsProvider), isEmpty);
+      expect(onServer('t1')!['title'], 'Renamed');
+    });
   });
 }

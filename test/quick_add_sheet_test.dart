@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,12 +24,18 @@ class _Tasks extends TasksController {
   final List<Map<String, dynamic>> made = <Map<String, dynamic>>[];
   bool refuse = false;
 
+  /// What the answer to the next line waits for, when set.
+  Completer<void>? answer;
+
   @override
   Future<void> load() async => state = const AsyncValue<List<Task>>.data(<Task>[]);
 
   @override
   Future<SubmitOutcome> create(Map<String, dynamic> body) async {
-    if (refuse) throw ApiException('No room for it');
+    final Completer<void>? held = answer;
+    answer = null;
+    if (held != null) await held.future; // then it is refused
+    if (refuse || held != null) throw ApiException('No room for it');
     made.add(body);
     return SubmitOutcome.sent;
   }
@@ -156,6 +164,46 @@ void main() {
     await add(tester, 'Buy milk');
     expect(typed(tester), 'Buy milk');
     expect(find.textContaining('No room for it'), findsOneWidget);
+  });
+
+  testWidgets('a line refused while the next is typed is said, and comes back after it',
+      (WidgetTester tester) async {
+    await open(tester);
+    final Completer<void> answer = tasks.answer = Completer<void>();
+    await add(tester, 'Buy milk');
+    await tester.enterText(field(), 'Buy eggs');
+    await tester.pump();
+    answer.complete();
+    await tester.pumpAndSettle();
+    expect(typed(tester), 'Buy eggs');
+    await tester.enterText(field(), 'Buy eggs now'); // and it stays said
+    await tester.pump();
+    expect(find.text('"Buy milk" was not added. No room for it'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+    expect(typed(tester), 'Buy milk');
+    expect(find.text('"Buy milk" was not added. No room for it'), findsOneWidget);
+  });
+
+  testWidgets('a line refused after the sheet was closed is said, and comes back',
+      (WidgetTester tester) async {
+    await open(tester);
+    final Completer<void> answer = tasks.answer = Completer<void>();
+    await add(tester, 'Buy milk');
+    await tester.tapAt(const Offset(10, 10)); // beside the sheet
+    await tester.pumpAndSettle();
+    expect(field(), findsNothing);
+    answer.complete();
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(SnackBar, '"Buy milk" was not added. No room for it'),
+        findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('New task'));
+    await tester.pumpAndSettle();
+    expect(typed(tester), 'Buy milk');
   });
 
   testWidgets('on the Today list a line without a day is for today', (WidgetTester tester) async {

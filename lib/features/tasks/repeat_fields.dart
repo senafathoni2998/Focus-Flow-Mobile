@@ -28,11 +28,17 @@ class RepeatFields extends StatefulWidget {
   State<RepeatFields> createState() => _RepeatFieldsState();
 }
 
-class _RepeatFieldsState extends State<RepeatFields> {
+class _RepeatFieldsState extends State<RepeatFields> with AutomaticKeepAliveClientMixin {
   final Set<String> _wrong = <String>{};
+
+  /// While a number is wrong. Built anew after being scrolled away, the fields would
+  /// show the old, right one, and Save would go on being refused for nothing seen.
+  @override
+  bool get wantKeepAlive => _wrong.isNotEmpty;
 
   void _count(String name, bool wrong) {
     wrong ? _wrong.add(name) : _wrong.remove(name);
+    updateKeepAlive();
     widget.onWrong(_wrong.isNotEmpty);
   }
 
@@ -106,6 +112,7 @@ class _RepeatFieldsState extends State<RepeatFields> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final Repeat? v = widget.value;
     final String unit = switch (v?.freq) {
       'daily' => 'days',

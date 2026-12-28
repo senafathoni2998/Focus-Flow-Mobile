@@ -154,6 +154,15 @@ void main() {
     expect(app.read(allGoalsProvider).single.progress.pace!.behind, 1);
   });
 
+  // A goal's own colour, amber for one, cannot be read on white.
+  testWidgets('the percentage is in a colour for text', (WidgetTester tester) async {
+    await show(tester, <Map<String, dynamic>>[
+      <String, dynamic>{...row(), 'color': 'amber'},
+    ]);
+    expect(tester.widget<Text>(find.text('25%')).style!.color,
+        AppTheme.light().colorScheme.onSurface);
+  });
+
   testWidgets('fits with large text', (WidgetTester tester) async {
     await show(tester, <Map<String, dynamic>>[row(pace: behind)], textScale: 2);
     expect(tester.takeException(), isNull);

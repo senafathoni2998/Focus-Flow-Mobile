@@ -7,7 +7,9 @@ import '../../providers/auth_provider.dart';
 /// The shortest password that the server takes.
 const int _shortest = 6;
 
-String _why(Object e) => switch (e) {
+/// [unsure] is what to say when the request went out and no answer came back.
+String _why(Object e, String? unsure) => switch (e) {
+      ApiException(hadResponse: false, neverConnected: false) when unsure != null => unsure,
       ApiException(hadResponse: false) => 'No connection, so nothing was changed.',
       ApiException(statusCode: 401) => 'Wrong password.',
       ApiException(statusCode: 429) => 'Too many tries. Wait a while and try again.',
@@ -47,8 +49,8 @@ class _AccountSectionState extends ConsumerState<AccountSection>
   }
 
   /// Run [work] and say what came of it: [done], or why not.
-  Future<void> _run(
-      Future<void> Function() work, String done, ValueChanged<String> say) async {
+  Future<void> _run(Future<void> Function() work, String done, ValueChanged<String> say,
+      {String? unsure}) async {
     setState(() {
       _busy = true;
       say('');
@@ -57,7 +59,7 @@ class _AccountSectionState extends ConsumerState<AccountSection>
     try {
       await work();
     } catch (e) {
-      said = _why(e);
+      said = _why(e, unsure);
     }
     if (!mounted) return;
     setState(() {
@@ -93,6 +95,11 @@ class _AccountSectionState extends ConsumerState<AccountSection>
           ? 'Password changed. Your other devices are signed out.'
           : 'Your other devices are signed out.',
       (String s) => _said = s,
+      unsure: change
+          ? 'No answer from the server, so your password may or may not have been changed. '
+              'If the old one no longer works, sign in again with the new one.'
+          : 'No answer from the server, so your other devices may or may not have been '
+              'signed out. If you are signed out here too, sign in again with your password.',
     );
   }
 
@@ -136,6 +143,11 @@ class _AccountSectionState extends ConsumerState<AccountSection>
           _secret(_current, 'Current password'),
           _secret(_next, 'New password'),
           _message(_said),
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text('Both buttons sign out your other browsers and phones, and stop the '
+                'calendar link of the web.'),
+          ),
           FilledButton(
             onPressed: _busy ? null : () => _password(change: true),
             child: const Text('Change password'),

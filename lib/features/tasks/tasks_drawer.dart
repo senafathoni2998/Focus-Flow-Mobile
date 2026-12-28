@@ -176,6 +176,11 @@ class TasksDrawer extends ConsumerWidget {
                           selected: filter.tagId == tag.id,
                           onSelected: (_) => setFilter(
                               filter.copyWith(horizon: 'all', listId: null, tagId: tag.id)),
+                          // The pencil that lists have. A chip's one button beside
+                          // itself is called the delete button.
+                          deleteIcon: const Icon(Icons.edit_outlined, size: 18),
+                          deleteButtonTooltipMessage: 'Edit tag ${tag.name}',
+                          onDeleted: () => _editTag(context, ref, tag),
                         ),
                       ),
                   ],

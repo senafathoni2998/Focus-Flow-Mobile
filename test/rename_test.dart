@@ -66,6 +66,22 @@ void main() {
     expect(tagsShown(await open()), <String>['errands']);
   });
 
+  // The server counts the new name as a change of the tasks that have the tag.
+  test('a task with a renamed tag can be edited at once', () async {
+    server.counts = true;
+    final App app = await open();
+    final DateTime before = app.read(allTasksProvider).first.updatedAt!;
+    await app.read(tagsControllerProvider.notifier).rename('g1', name: 'errands');
+    await until(() => app.read(allTasksProvider).first.updatedAt!.isAfter(before), 'the pull');
+    await app.read(tasksControllerProvider.notifier).update(
+        't1', <String, dynamic>{'title': 'Renamed'},
+        basedOn: app.read(allTasksProvider).first.updatedAt);
+    // It may wait a moment for a queue that another answer has just woken.
+    await until(() => app.read(pendingOpsProvider).isEmpty, 'the edit to go out');
+    expect(app.read(deadOpsProvider), isEmpty);
+    expect(server.row('tasks', 't1')!['title'], 'Renamed');
+  });
+
   test('a name that another tag has is refused with what the server says', () async {
     final App app = await open();
     await expectLater(

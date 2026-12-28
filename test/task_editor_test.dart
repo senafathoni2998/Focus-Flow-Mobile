@@ -437,4 +437,45 @@ void main() {
       expect(saved.single['listId'], 'l1');
     });
   });
+
+  // The form is a lazy list: what has been scrolled far enough away is built anew.
+  testWidgets('a wrong number is still there after it was scrolled away and back',
+      (WidgetTester tester) async {
+    await open(tester,
+        task: Task.fromJson(<String, dynamic>{
+          'id': 't1',
+          'title': 'Water the plants',
+          'dueDate': '2026-12-28',
+          'recurrence': <String, dynamic>{'freq': 'daily'},
+        }));
+    tester.view.physicalSize = const Size(400, 500);
+    await tester.pumpAndSettle();
+    final Finder every = find.widgetWithText(TextField, 'Every how many days');
+    final Finder form = find.byType(ListView).first;
+    Future<void> scrollTo(Finder what, double by) async {
+      await tester.scrollUntilVisible(what, by,
+          scrollable: find.descendant(of: form, matching: find.byType(Scrollable)).first);
+      await tester.pumpAndSettle();
+    }
+
+    await scrollTo(every, 200);
+    await tester.enterText(every, '0');
+    await tester.pump();
+    FocusManager.instance.primaryFocus?.unfocus(); // or the field is kept
+    await tester.pump();
+    await tester.drag(form, const Offset(0, 3000));
+    await tester.pumpAndSettle();
+    await tester.drag(form, const Offset(0, -3000));
+    await tester.pumpAndSettle();
+    await scrollTo(find.text('Save changes'), 200);
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check the numbers under Repeat.'), findsOneWidget);
+    expect(saved, isEmpty);
+    await scrollTo(every, -100);
+
+    // Save must not be refused for something that is nowhere to be seen.
+    expect(tester.widget<TextField>(every).controller!.text, '0');
+    expect(find.text('1 to 99'), findsOneWidget);
+  });
 }

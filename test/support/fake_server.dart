@@ -40,7 +40,7 @@ const Map<String, String> _addresses = <String, String>{
 ///
 /// The access token IS the account id, so two accounts can share one server.
 class FakeServer {
-  FakeServer._(this._http);
+  FakeServer._(this._http) : _port = _http.port;
 
   static Future<FakeServer> start() async {
     final FakeServer server =
@@ -55,8 +55,26 @@ class FakeServer {
     return server;
   }
 
-  final HttpServer _http;
-  String get base => 'http://127.0.0.1:${_http.port}';
+  HttpServer _http;
+  final int _port;
+  String get base => 'http://127.0.0.1:$_port';
+
+  /// Stop listening, so that no connection can be made at all. [reachable] takes a
+  /// request and hangs up on it, which leaves the phone not knowing what became of it.
+  Future<void> down() async {
+    await _http.close(force: true);
+    // Until the phone has seen the connections that it kept go.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+
+  Future<void> up() async {
+    _http = await HttpServer.bind(InternetAddress.loopbackIPv4, _port);
+    _http.listen((HttpRequest r) => unawaited(_serve(r)));
+  }
+
+  /// Like the server of now: what a renamed tag or a deleted list takes a task
+  /// through counts as a change of that task.
+  bool counts = false;
 
   /// Every request that got through, e.g. `GET /sync?since=…`.
   final List<String> asked = <String>[];
@@ -303,6 +321,8 @@ class FakeServer {
         }
         put('tasks', <String, dynamic>{
           ..._putOff(row('tasks', move['id'] as String, account: account)!, move['to']),
+          // As `startFor` does: the start stays as far before the date as it was.
+          ..._startAlong(row('tasks', move['id'] as String, account: account)!, move['to']),
           'id': move['id'],
           'dueDate': move['to'],
         }, account: account);
@@ -344,6 +364,9 @@ class FakeServer {
       // deleted from a phone (`touchTasks` in tagService.ts), and up to v0.2.0 a
       // list or a goal too.
       for (final Row task in rows('tasks', account: account)) {
+        if (counts && (task['listId'] == parts[1] || task['goalId'] == parts[1])) {
+          task['updatedAt'] = _tick();
+        }
         (task['tags'] as List<dynamic>?)?.removeWhere((dynamic t) => (t as Row)['id'] == parts[1]);
         if (task['listId'] == parts[1]) task['listId'] = null;
         if (task['goalId'] == parts[1]) task['goalId'] = null;
@@ -437,9 +460,24 @@ class FakeServer {
       ...body,
       'id': parts[1],
     }, account: account);
+    // No task starts after it is due (`startBy` in dateInput.ts).
+    if (collection == 'tasks') {
+      final Row task = row('tasks', parts[1], account: account)!;
+      final Object? start = task['startDate'];
+      final Object? due = task['dueDate'];
+      if (start is String && due is String && due.isNotEmpty && start.compareTo(due) > 0) {
+        task['startDate'] = due;
+      }
+    }
     // A task names its tags as they are now, without counting as changed for it.
     if (collection == 'tags') {
       for (final Row task in rows('tasks', account: account)) {
+        if (counts &&
+            body['name'] != null &&
+            ((task['tags'] as List<dynamic>?) ?? const <dynamic>[])
+                .any((dynamic t) => (t as Row)['id'] == parts[1])) {
+          task['updatedAt'] = _tick();
+        }
         task['tags'] = <Row>[
           for (final Row t in ((task['tags'] as List<dynamic>?) ?? const <dynamic>[]).cast<Row>())
             t['id'] == parts[1] ? <String, dynamic>{...t, ...body} : t,
@@ -457,6 +495,16 @@ class FakeServer {
     final int by = to.compareTo(from);
     if (by == 0) return <String, dynamic>{};
     return <String, dynamic>{'postponed': by > 0 ? times + 1 : (times > 0 ? times - 1 : 0)};
+  }
+
+  Row _startAlong(Row task, Object? to) {
+    final Object? start = task['startDate'];
+    final Object? due = task['dueDate'];
+    if (start is! String || due is! String || to is! String) return <String, dynamic>{};
+    DateTime day(String s) => DateTime.parse('${s.substring(0, 10)}T00:00:00Z');
+    return <String, dynamic>{
+      'startDate': day(start).add(day(to).difference(day(due))).toIso8601String().substring(0, 10),
+    };
   }
 
   (int, Object?) _restore(String account, String trashId) {

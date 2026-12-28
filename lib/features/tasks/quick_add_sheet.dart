@@ -9,6 +9,7 @@ import '../../core/recurrence.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/today_provider.dart';
+import '../../providers/write_queue_provider.dart';
 import 'task_editor_screen.dart';
 
 /// Where a task is being added from, which says what goes without saying: the
@@ -37,6 +38,26 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
 
   /// What became of the last one. A snack bar would be hidden behind this sheet.
   String _said = '';
+
+  static String _notAdded(String line, String why) => '"$line" was not added. $why';
+
+  @override
+  void initState() {
+    super.initState();
+    // Not while the sheet is being built, which is no time to change a provider.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _putBack());
+  }
+
+  /// Put a line that was refused back into the field, if that is empty.
+  void _putBack() {
+    if (!mounted || _line.text.isNotEmpty) return;
+    final List<(String, String)> refused = ref.read(refusedLinesProvider);
+    if (refused.isEmpty) return;
+    ref.read(refusedLinesProvider.notifier).state = refused.sublist(1);
+    final (String line, String why) = refused.first;
+    _line.text = line;
+    setState(() => _said = _notAdded(line, why));
+  }
 
   @override
   void dispose() {
@@ -94,6 +115,12 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
     final String title = body['title'] as String;
     if (title.isEmpty) return;
     final String line = _line.text;
+    // All taken before the wait: the sheet may be closed by the time of the answer.
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final QueueFlusher queue = ref.read(queueFlusherProvider);
+    final String? account = queue.account;
+    final StateController<List<(String, String)>> refused =
+        ref.read(refusedLinesProvider.notifier);
     // At once, so that a second tap finds nothing to add.
     _line.clear();
     setState(() => _said = '');
@@ -104,10 +131,14 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
       setState(() => _said = outcome == SubmitOutcome.deferred
           ? 'Saved "$title" offline — will sync later'
           : 'Added "$title"');
+      _putBack();
     } catch (e) {
-      if (!mounted) return;
-      if (_line.text.isEmpty) _line.text = line;
-      setState(() => _said = '$e');
+      // Signed out meanwhile, and what was typed is not for who is here now.
+      if (queue.account != account) return;
+      refused.state = <(String, String)>[...refused.state, (line, '$e')];
+      // It is still mounted while it slides away, and nothing said there is read.
+      if (mounted && (ModalRoute.of(context)?.isActive ?? false)) return _putBack();
+      messenger.showSnackBar(SnackBar(content: Text(_notAdded(line, '$e'))));
     }
   }
 
@@ -147,6 +178,9 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
     ref.watch(allListsProvider);
     ref.watch(taskFilterProvider);
     ref.watch(todayProvider);
+    // Of a sheet that was closed, and heard while this one is open.
+    ref.listen(refusedLinesProvider, (_, __) => _putBack());
+    final List<(String, String)> waiting = ref.watch(refusedLinesProvider);
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
       child: Column(
@@ -159,13 +193,18 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
             textCapitalization: TextCapitalization.sentences,
             textInputAction: TextInputAction.done,
             decoration: const InputDecoration(hintText: 'e.g. Pay rent tomorrow 9am #home'),
-            onChanged: (_) => setState(() => _said = ''),
+            onChanged: (_) {
+              setState(() => _said = '');
+              _putBack();
+            },
             // Not onSubmitted, which lets the keyboard go.
             onEditingComplete: _add,
           ),
           const SizedBox(height: 8),
           Wrap(spacing: 6, runSpacing: 4, children: _chips()),
           if (_said.isNotEmpty) Semantics(liveRegion: true, child: Text(_said)),
+          for (final (String line, String why) in waiting)
+            Semantics(liveRegion: true, child: Text(_notAdded(line, why))),
           const SizedBox(height: 8),
           OverflowBar(
             alignment: MainAxisAlignment.spaceBetween,

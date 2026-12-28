@@ -117,13 +117,42 @@ void main() {
       (405, 'The server has to be updated before this can be done.'),
       (null, 'No connection, so nothing was changed.'),
     ]) {
-      auth.fails =
-          ApiException('no', statusCode: status, hadResponse: status != null);
+      auth.fails = ApiException('no',
+          statusCode: status,
+          hadResponse: status != null,
+          neverConnected: status == null);
       await passwords(tester, 'secret', 'sesame');
       await press(tester, 'Change password');
       expect(find.text(says), findsOneWidget, reason: '$status');
       expect(typed(tester, 'Current password'), 'secret');
     }
+  });
+
+  // The request went out, so the server may have done it.
+  testWidgets('a password whose answer never came may have been changed',
+      (WidgetTester tester) async {
+    await show(tester);
+    auth.fails = ApiException('The server took too long to respond.');
+    await passwords(tester, 'secret', 'sesame');
+    await press(tester, 'Change password');
+    expect(
+        find.text('No answer from the server, so your password may or may not have been '
+            'changed. If the old one no longer works, sign in again with the new one.'),
+        findsOneWidget);
+    await press(tester, 'Only sign out other devices');
+    expect(
+        find.text('No answer from the server, so your other devices may or may not have been '
+            'signed out. If you are signed out here too, sign in again with your password.'),
+        findsOneWidget);
+  });
+
+  testWidgets('says that both buttons stop the calendar link of the web',
+      (WidgetTester tester) async {
+    await show(tester);
+    expect(
+        find.text('Both buttons sign out your other browsers and phones, and stop the '
+            'calendar link of the web.'),
+        findsOneWidget);
   });
 
   testWidgets('fits with large text', (WidgetTester tester) async {

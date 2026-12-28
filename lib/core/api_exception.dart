@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 
 /// A normalized error surfaced to the UI. Carries the HTTP status (when known)
@@ -8,6 +10,7 @@ class ApiException implements Exception {
     this.statusCode,
     this.hadResponse = false,
     this.retryAfterSeconds,
+    this.neverConnected = false,
   });
 
   final String message;
@@ -26,6 +29,10 @@ class ApiException implements Exception {
   /// From the `Retry-After` header. The API sets it on the 409 meaning "a
   /// request with this Idempotency-Key is still in progress".
   final int? retryAfterSeconds;
+
+  /// No connection could be made, so nothing of the request was ever sent. False
+  /// whenever that is not certain.
+  final bool neverConnected;
 
   bool get isUnauthorized => statusCode == 401;
   bool get isNotFound => statusCode == 404;
@@ -70,6 +77,12 @@ class ApiException implements Exception {
         retryAfterSeconds: retryAfter,
       );
     }
+    // Both come from opening the connection (dio's IOHttpClientAdapter), before a
+    // byte of the request is written. A connectionError for a connection that was
+    // closed under a request is an HttpException, and a write to a kept one that
+    // has died is `unknown`: either may have reached the server.
+    final bool neverConnected = e.type == DioExceptionType.connectionTimeout ||
+        (e.type == DioExceptionType.connectionError && e.error is SocketException);
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
@@ -79,6 +92,7 @@ class ApiException implements Exception {
           statusCode: status,
           hadResponse: hadResponse,
           retryAfterSeconds: retryAfter,
+          neverConnected: neverConnected,
         );
       case DioExceptionType.connectionError:
         return ApiException(
@@ -87,6 +101,7 @@ class ApiException implements Exception {
           statusCode: status,
           hadResponse: hadResponse,
           retryAfterSeconds: retryAfter,
+          neverConnected: neverConnected,
         );
       default:
         return ApiException(

@@ -163,6 +163,9 @@ class _DeadRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
+    // What was to take back a change, and has no answer to it to do that with.
+    final Object? of = op.body?['of'];
+    final bool again = of == null || ref.watch(queueIdMapProvider).containsKey(of);
     return ListTile(
       isThreeLine: true,
       leading: Icon(Icons.error_outline, color: scheme.error, size: 20),
@@ -199,10 +202,10 @@ class _DeadRow extends ConsumerWidget {
               if (ok) await queue.discardDead(op.id);
           }
         },
-        itemBuilder: (BuildContext _) => const <PopupMenuEntry<String>>[
-          PopupMenuItem<String>(value: 'retry', child: Text('Try again')),
-          PopupMenuItem<String>(value: 'copy', child: Text('Copy text')),
-          PopupMenuItem<String>(value: 'discard', child: Text('Discard')),
+        itemBuilder: (BuildContext _) => <PopupMenuEntry<String>>[
+          if (again) const PopupMenuItem<String>(value: 'retry', child: Text('Try again')),
+          const PopupMenuItem<String>(value: 'copy', child: Text('Copy text')),
+          const PopupMenuItem<String>(value: 'discard', child: Text('Discard')),
         ],
       ),
     );

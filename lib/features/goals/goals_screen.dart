@@ -183,7 +183,8 @@ class _GoalCard extends ConsumerWidget {
           const SizedBox(height: 8),
           Row(
             children: [
-              Text('${p.percent}%', style: TextStyle(fontWeight: FontWeight.bold, color: color)),
+              Text('${p.percent}%',
+                  style: TextStyle(fontWeight: FontWeight.bold, color: scheme.onSurface)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(subtitle(),

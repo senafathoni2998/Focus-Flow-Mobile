@@ -7,6 +7,7 @@ import '../core/offline/queue_op.dart';
 import '../models/task.dart';
 import 'providers.dart';
 import 'server_list_controller.dart';
+import 'server_pull.dart';
 import 'tasks_provider.dart';
 import 'write_queue_provider.dart';
 
@@ -40,6 +41,9 @@ class TagsController extends ServerListController<Tag> {
     upsertFromServer(tag.toJson());
     // The server does not always count this as a change to the tasks.
     await ref.read(tasksControllerProvider.notifier).retag(tag);
+    // A new name does count as one, and an edit of the version held would be
+    // refused as changed somewhere else.
+    if (name != null && name != before?.name) unawaited(ref.read(serverPullProvider).pull());
   }
 
   bool _unsentNames(String name) => <QueuedOp>[

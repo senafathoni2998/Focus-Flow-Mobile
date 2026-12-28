@@ -121,6 +121,7 @@ class AuthController extends StateNotifier<AuthState> {
     _ref.invalidate(savedFiltersControllerProvider);
     _ref.invalidate(dashboardControllerProvider);
     _ref.invalidate(taskFilterProvider);
+    _ref.invalidate(refusedLinesProvider);
     _ref.invalidate(shellTabProvider);
   }
 

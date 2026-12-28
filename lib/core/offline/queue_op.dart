@@ -872,7 +872,8 @@ QueuedOp createAgain(QueuedOp create, List<QueuedOp> edits) {
 /// one request that says `+8`.
 ///
 /// WHY IT IS SAFE, WHICH IS THE ONLY REASON IT IS ALLOWED:
-///   * `attempts == 0` — the previous op has never been on the wire, so nothing
+///   * `attempts == 0` — the previous op has never been on the wire (a connection
+///     that could not be made does not count), so nothing
 ///     of it can exist on the server.
 ///   * NOT the op in flight. `attempts` does not cover that: it is incremented
 ///     when a send FAILS, so an op awaiting its answer still reads 0.
@@ -919,6 +920,8 @@ List<QueuedOp>? coalesceDelta(
       deps: prev.deps,
       body: body,
       key: newIdempotencyKey(rng: rng),
+      // The wait after a connection that could not be made goes on.
+      nextAtMs: prev.nextAtMs,
       // Rebuilt so the AMOUNT is right. One dead letter can now stand for five
       // taps, and "Discard" on it drops all five — the row has to say so.
       summary:

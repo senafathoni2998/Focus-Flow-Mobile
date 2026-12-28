@@ -387,7 +387,7 @@ void main() {
       await app.read(responseCacheProvider).idle;
 
       expect(syncs(), hasLength(2));
-      expect(disk.listSync().where((FileSystemEntity f) => f.path.contains('_sync')), isEmpty);
+      expect(disk.listSync(recursive: true).where((FileSystemEntity f) => f.path.contains('_sync')), isEmpty);
     });
   });
 
@@ -645,7 +645,7 @@ void main() {
       expect(titles(app), <String>['Of the other one']);
       expect(tags(app), isEmpty);
       expect(views(app), isEmpty);
-      for (final File f in disk.listSync().whereType<File>()) {
+      for (final File f in disk.listSync(recursive: true).whereType<File>()) {
         if (!f.path.contains('u2__')) continue;
         expect(f.readAsStringSync(), isNot(anyOf(contains('milk'), contains('home'))));
       }

@@ -334,8 +334,11 @@ class App {
     DateTime Function() clock = DateTime.now,
     ProviderListenable<void>? watching,
   }) async {
-    final ResponseCache copies = ResponseCache(directory: disk);
-    final WriteQueueStore queue = WriteQueueStore(directory: disk);
+    // Apart, as on a phone. In one folder, signing out deleted the queue together
+    // with the copies, and nothing it had left behind there would have shown.
+    Directory folder(String name) => Directory('${disk.path}/$name')..createSync();
+    final ResponseCache copies = ResponseCache(directory: folder('response_cache'));
+    final WriteQueueStore queue = WriteQueueStore(directory: folder('write_queue'));
     final ProviderContainer container = ProviderContainer(overrides: <Override>[
       tokenStorageProvider.overrideWithValue(_Keystore(server.base, account)),
       responseCacheProvider.overrideWithValue(copies),

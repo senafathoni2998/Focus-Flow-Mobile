@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
+import '../../providers/today_provider.dart';
 import 'task_card.dart';
 
 /// Month grid keyed by due date, ported from the web `TaskCalendarView`.
@@ -39,9 +40,12 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
-    _month = DateTime(now.year, now.month);
-    _selected = DateTime(now.year, now.month, now.day);
+    _show(ref.read(todayProvider));
+  }
+
+  void _show(DateTime day) {
+    _month = DateTime(day.year, day.month);
+    _selected = day;
   }
 
   void _shiftMonth(int delta) {
@@ -55,6 +59,10 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
 
   @override
   Widget build(BuildContext context) {
+    // Whoever was looking at today still is, and a picked day stays picked.
+    ref.listen(todayProvider, (DateTime? before, DateTime today) {
+      if (_selected == before) setState(() => _show(today));
+    });
     final scheme = Theme.of(context).colorScheme;
     final byDay = groupByDueDay(ref.watch(visibleTasksProvider));
 
@@ -62,8 +70,7 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
     final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
     // Dart's weekday is 1=Mon..7=Sun; the grid starts on Sunday like the web.
     final leading = firstOfMonth.weekday % 7;
-    final today = DateTime.now();
-    final todayKey = _ymd(today);
+    final todayKey = _ymd(ref.watch(todayProvider));
 
     final cells = <DateTime?>[
       ...List.filled(leading, null),

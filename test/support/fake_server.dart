@@ -10,6 +10,7 @@ import 'package:focusflow_mobile/core/token_storage.dart';
 import 'package:focusflow_mobile/providers/auth_provider.dart';
 import 'package:focusflow_mobile/providers/providers.dart';
 import 'package:focusflow_mobile/providers/server_pull.dart';
+import 'package:focusflow_mobile/providers/today_provider.dart';
 import 'package:focusflow_mobile/providers/write_queue_provider.dart';
 
 typedef Row = Map<String, dynamic>;
@@ -53,6 +54,9 @@ class FakeServer {
 
   /// Every request that got through, e.g. `GET /sync?since=…`.
   final List<String> asked = <String>[];
+
+  /// How far ahead of UTC each of them said the phone is, in minutes.
+  final Set<String?> offsets = <String?>{};
 
   /// False: requests go unanswered, as on a train.
   bool reachable = true;
@@ -121,6 +125,7 @@ class FakeServer {
       '${r.method} $path',
       if (r.uri.hasQuery) Uri.decodeQueryComponent(r.uri.query),
     ].join('?'));
+    offsets.add(r.headers.value('x-utc-offset'));
     final (int, Object?) answer = _answer(
       (r.headers.value('authorization') ?? '').replaceFirst('Bearer ', ''),
       r.method,
@@ -194,6 +199,19 @@ class FakeServer {
       }
       return (200, <String, dynamic>{'success': true});
     }
+    // POST /habits/:id/checkin, the one write that is answered with the figures.
+    if (parts.last == 'checkin') {
+      final Row stats = existing['stats'] as Row;
+      final Row habit = existing
+        ..['stats'] = <String, dynamic>{
+          ...stats,
+          'day': body['date'],
+          'todayDone': true,
+          'todayAmount': body['delta'],
+          'currentStreak': (stats['currentStreak'] as int) + 1,
+        };
+      return (200, <String, dynamic>{'habit': habit});
+    }
     // POST /habits/:id/archive, /goals/:id/status and /tasks/:id/complete.
     if (parts.length > 2) {
       final bool ticked = parts[2] == 'complete';
@@ -264,13 +282,19 @@ class App {
 
   /// Signed in as [account], talking to [server], keeping its files in [disk].
   /// Opening it again on the same folder is a restart.
-  static Future<App> open(FakeServer server, Directory disk, {String account = 'u1'}) async {
+  static Future<App> open(
+    FakeServer server,
+    Directory disk, {
+    String account = 'u1',
+    DateTime Function() clock = DateTime.now,
+  }) async {
     final ResponseCache copies = ResponseCache(directory: disk);
     final WriteQueueStore queue = WriteQueueStore(directory: disk);
     final ProviderContainer container = ProviderContainer(overrides: <Override>[
       tokenStorageProvider.overrideWithValue(_Keystore(server.base, account)),
       responseCacheProvider.overrideWithValue(copies),
       writeQueueStoreProvider.overrideWithValue(queue),
+      clockProvider.overrideWithValue(clock),
     ]);
     final App app = App._(container, copies, queue);
     addTearDown(app.close);
@@ -284,6 +308,8 @@ class App {
   bool _open = true;
 
   T read<T>(ProviderListenable<T> provider) => _container.read(provider);
+
+  void invalidate(ProviderOrFamily provider) => _container.invalidate(provider);
 
   Future<void> close() async {
     if (!_open) return;

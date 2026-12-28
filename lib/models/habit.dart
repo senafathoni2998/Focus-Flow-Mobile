@@ -25,6 +25,7 @@ class HabitCheckIn {
 /// Server-computed habit statistics (from `habitStats.ts`).
 class HabitStats {
   HabitStats({
+    this.day,
     required this.currentStreak,
     required this.bestStreak,
     required this.totalDays,
@@ -35,6 +36,9 @@ class HabitStats {
     required this.weeklyProgress,
   });
 
+  /// The day all of this is about, as yyyy-MM-dd. Null from a server up to v0.2.0,
+  /// which does not say.
+  final String? day;
   final int currentStreak;
   final int bestStreak;
   final int totalDays;
@@ -45,6 +49,7 @@ class HabitStats {
   final int weeklyProgress;
 
   factory HabitStats.fromJson(Map<String, dynamic> j) => HabitStats(
+        day: asStringOrNull(j['day']),
         currentStreak: asInt(j['currentStreak']),
         bestStreak: asInt(j['bestStreak']),
         totalDays: asInt(j['totalDays']),
@@ -66,7 +71,11 @@ class HabitStats {
         weeklyProgress: 0,
       );
 
+  /// Whether "today" in here is another day by now.
+  bool isBefore(String today) => day != null && day != today;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
+        'day': day,
         'currentStreak': currentStreak,
         'bestStreak': bestStreak,
         'totalDays': totalDays,
@@ -129,6 +138,20 @@ class Habit {
         stats: j['stats'] is Map ? HabitStats.fromJson(asMap(j['stats'])) : HabitStats.empty(),
         checkIns: asMapList(j['checkIns']).map(HabitCheckIn.fromJson).toList(),
       );
+
+  /// What is left of it on [today]: the tick of another day is not today's. The
+  /// streak stays, because only the server knows whether that goes on.
+  Habit on(String today) => stats.isBefore(today)
+      ? Habit.fromJson(<String, dynamic>{
+          ...toJson(),
+          'stats': <String, dynamic>{
+            ...stats.toJson(),
+            'day': today,
+            'todayDone': false,
+            'todayAmount': 0,
+          },
+        })
+      : this;
 
   /// The inverse of [Habit.fromJson], for the offline overlay — which folds
   /// pending writes in JSON space so a PATCH body can be applied with the

@@ -4,6 +4,7 @@ import '../core/home_widget.dart';
 import 'auth_provider.dart';
 import 'filter_provider.dart';
 import 'tasks_provider.dart';
+import 'today_provider.dart';
 
 final homeWidgetServiceProvider = Provider<HomeWidgetService>((ref) => HomeWidgetService());
 
@@ -31,7 +32,9 @@ final widgetSyncProvider = Provider<void>((ref) {
   // much as any other, and one ticked off offline must stop showing.
   final list = ref.watch(allTasksProvider);
 
+  // Tomorrow the same list has other tasks due.
+  ref.watch(todayProvider);
   ref
       .read(homeWidgetServiceProvider)
-      .push(buildWidgetSnapshot(list, DateTime.now()));
+      .push(buildWidgetSnapshot(list, ref.read(clockProvider)()));
 });

@@ -23,4 +23,8 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze
+      # West of UTC, and where the clocks change. This machine is in UTC, where a
+      # date read in the wrong zone still comes out right.
       - run: flutter test
+        env:
+          TZ: America/New_York

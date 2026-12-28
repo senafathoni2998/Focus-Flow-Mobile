@@ -37,7 +37,9 @@ DateTime _addMonths(DateTime d, int n) {
 
 /// Whether a task with [due] (local) and [status] falls in [horizon] at [now].
 bool matchesHorizon(String horizon, DateTime? due, String status, DateTime now) {
-  final sod = DateTime(now.year, now.month, now.day);
+  // By the calendar: 24 hours after a midnight is not always the next one.
+  DateTime day(int n) => DateTime(now.year, now.month, now.day + n);
+  final sod = day(0);
   final open = !isTerminalStatus(status);
 
   bool inRange(DateTime start, DateTime end) =>
@@ -51,13 +53,13 @@ bool matchesHorizon(String horizon, DateTime? due, String status, DateTime now) 
     case 'overdue':
       return due != null && due.isBefore(sod) && open;
     case 'today':
-      final inToday = inRange(sod, sod.add(const Duration(days: 1)));
+      final inToday = inRange(sod, day(1));
       final foldedOverdue = due != null && due.isBefore(sod) && open;
       return inToday || foldedOverdue;
     case 'tomorrow':
-      return inRange(sod.add(const Duration(days: 1)), sod.add(const Duration(days: 2)));
+      return inRange(day(1), day(2));
     case 'next7':
-      return inRange(sod, sod.add(const Duration(days: 7)));
+      return inRange(sod, day(7));
     case 'thisMonth':
       final start = DateTime(now.year, now.month, 1);
       return inRange(start, _addMonths(start, 1));

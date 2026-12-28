@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_exception.dart';
+import '../core/date_format.dart';
 import '../core/offline/queue_flusher.dart';
 import '../data/sync_repository.dart';
+import '../models/habit.dart';
 import 'dashboard_provider.dart';
 import 'filter_provider.dart';
 import 'goals_provider.dart';
@@ -16,6 +18,7 @@ import 'server_list_controller.dart';
 import 'session_provider.dart';
 import 'tags_provider.dart';
 import 'tasks_provider.dart';
+import 'today_provider.dart';
 import 'write_queue_provider.dart';
 
 /// Asks the server what changed, and puts it under what the screens show.
@@ -121,6 +124,11 @@ class ServerPull {
       unawaited(_ref.read(dashboardControllerProvider.notifier).refresh());
       if (!full) unawaited(tasks.refresh());
     }
+
+    // A new day ends a streak or lets it go on without the habit being changed.
+    final HabitsController habits = _ref.read(habitsControllerProvider.notifier);
+    final String today = Dates.ymd(_ref.read(todayProvider));
+    if (habits.held.any((Habit h) => h.stats.isBefore(today))) unawaited(habits.refresh());
 
     // Only now, and only if all of it landed: the next request asks for what came
     // after this point, so anything skipped here would never be sent again.

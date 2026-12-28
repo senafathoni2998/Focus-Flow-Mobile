@@ -7,6 +7,7 @@ import '../../core/date_format.dart';
 import '../../models/goal.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/goals_provider.dart';
+import '../../providers/today_provider.dart';
 import '../../widgets/common.dart';
 
 class GoalsScreen extends ConsumerWidget {
@@ -83,6 +84,9 @@ class _GoalCard extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final color = semanticColor(goal.color);
     final p = goal.progress;
+    final DateTime? target = goal.targetDate;
+    final int? daysLeft =
+        target == null ? null : Dates.daysBetween(ref.watch(todayProvider), target);
     final ctrl = ref.read(goalsControllerProvider.notifier);
 
     Future<void> run(Future<SubmitOutcome> Function() f) async {
@@ -160,12 +164,12 @@ class _GoalCard extends ConsumerWidget {
                 child: Text(subtitle(),
                     style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
               ),
-              if (goal.targetDate != null)
+              if (daysLeft != null)
                 Text(
-                  _deadline(p.daysRemaining),
+                  _deadline(daysLeft),
                   style: TextStyle(
                     fontSize: 12,
-                    color: p.isOverdue ? scheme.error : scheme.onSurfaceVariant,
+                    color: daysLeft < 0 && !p.isAchieved ? scheme.error : scheme.onSurfaceVariant,
                   ),
                 ),
             ],
@@ -194,8 +198,7 @@ class _GoalCard extends ConsumerWidget {
     );
   }
 
-  String _deadline(int? days) {
-    if (days == null) return '';
+  String _deadline(int days) {
     if (days < 0) return '${-days}d overdue';
     if (days == 0) return 'Due today';
     return '${days}d left';

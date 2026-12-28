@@ -72,6 +72,8 @@ class ApiClient {
     _dio.interceptors.add(
       QueuedInterceptorsWrapper(
         onRequest: (options, handler) async {
+          // The server is in UTC, and "today" is a question about the day here.
+          options.headers['X-UTC-Offset'] = DateTime.now().timeZoneOffset.inMinutes;
           final skipAuth = options.extra['skipAuth'] == true;
           if (!skipAuth) {
             final token = await storage.getAccessToken();

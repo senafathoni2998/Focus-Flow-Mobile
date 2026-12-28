@@ -6,6 +6,7 @@ import '../core/offline/queue_op.dart';
 import '../models/habit.dart';
 import 'providers.dart';
 import 'server_list_controller.dart';
+import 'today_provider.dart';
 import 'write_queue_provider.dart';
 
 /// The habits the server knows, archived ones left out as `GET /habits` does.
@@ -131,7 +132,7 @@ class HabitsController extends ServerListController<Habit> {
     // Same defect the focus timer's frozen startTime exists to prevent.
     final body = <String, dynamic>{
       'delta': delta,
-      'date': Dates.ymd(DateTime.now()),
+      'date': Dates.ymd(ref.read(clockProvider)()),
     };
     final op = QueuedOp(
       id: newOpId(),

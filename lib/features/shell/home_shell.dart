@@ -16,6 +16,7 @@ import '../../core/offline/queue_flusher.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../providers/share_provider.dart';
 import '../../providers/tasks_provider.dart';
+import '../../providers/today_provider.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../goals/goals_screen.dart';
 import '../habits/habits_screen.dart';
@@ -71,6 +72,13 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     ref.read(queueFlusherProvider).kick();
     if (!_wasAway) return;
     _wasAway = false;
+    final DateTime before = ref.read(todayProvider);
+    ref.invalidate(todayProvider);
+    // If it is another day by now, the listener in build() has done it.
+    if (ref.read(todayProvider) == before) _catchUp();
+  }
+
+  void _catchUp() {
     unawaited(ref.read(serverPullProvider).pull());
     // Check-ins made elsewhere, the percent of a goal counted from its tasks and
     // the figures on Stats never show up as a change, so those tabs load again.
@@ -141,6 +149,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(todayProvider, (_, __) => _catchUp());
     // Fires for a share that arrives while the app is already open...
     ref.listen(pendingSharedTaskProvider, (_, next) {
       if (next != null) _consumePendingShare();

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/date_format.dart';
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
+import '../../providers/today_provider.dart';
 import 'task_card.dart';
 
 /// Eisenhower matrix, ported from the web `TaskMatrixView`.
@@ -31,15 +33,9 @@ const _specs = <_QuadrantSpec>[
   _QuadrantSpec(Quadrant.later, 'Later', 'Neither', Color(0xFF9CA3AF)),
 ];
 
-int _daysUntil(DateTime due, DateTime now) {
-  final d = DateTime(due.year, due.month, due.day);
-  final n = DateTime(now.year, now.month, now.day);
-  return d.difference(n).inDays;
-}
-
 Quadrant quadrantOf(Task t, DateTime now) {
   final important = t.priority == 'high';
-  final urgent = t.dueDate != null && _daysUntil(t.dueDate!, now) <= kUrgentWithinDays;
+  final urgent = t.dueDate != null && Dates.daysBetween(now, t.dueDate!) <= kUrgentWithinDays;
   if (urgent && important) return Quadrant.doFirst;
   if (important) return Quadrant.schedule;
   if (urgent) return Quadrant.delegate;
@@ -65,7 +61,7 @@ class MatrixView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tasks = ref.watch(visibleTasksProvider);
-    final groups = groupByQuadrant(tasks, DateTime.now());
+    final groups = groupByQuadrant(tasks, ref.watch(todayProvider));
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),

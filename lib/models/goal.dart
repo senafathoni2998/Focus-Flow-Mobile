@@ -2,34 +2,24 @@ import '../core/date_format.dart';
 import '../core/json.dart';
 
 /// Server-computed goal progress (from `goalStats.ts`).
+///
+/// Without the days that are left: those change overnight, and this is kept.
 class GoalProgress {
-  GoalProgress({
-    required this.percent,
-    required this.isAchieved,
-    this.daysRemaining,
-    required this.isOverdue,
-  });
+  GoalProgress({required this.percent, required this.isAchieved});
 
   final int percent; // 0-100
   final bool isAchieved;
-  final int? daysRemaining;
-  final bool isOverdue;
 
   factory GoalProgress.fromJson(Map<String, dynamic> j) => GoalProgress(
         percent: asInt(j['percent']),
         isAchieved: asBool(j['isAchieved']),
-        daysRemaining: j['daysRemaining'] == null ? null : asInt(j['daysRemaining']),
-        isOverdue: asBool(j['isOverdue']),
       );
 
-  static GoalProgress empty() =>
-      GoalProgress(percent: 0, isAchieved: false, daysRemaining: null, isOverdue: false);
+  static GoalProgress empty() => GoalProgress(percent: 0, isAchieved: false);
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'percent': percent,
         'isAchieved': isAchieved,
-        'daysRemaining': daysRemaining,
-        'isOverdue': isOverdue,
       };
 }
 
@@ -85,8 +75,6 @@ class Goal {
         currentValue: asDouble(j['currentValue']),
         unit: asStringOrNull(j['unit']),
         manualProgress: asInt(j['manualProgress']),
-        // Goal deadlines are stored at UTC-midnight; key by UTC calendar day so
-        // the date doesn't shift across timezones.
         targetDate: Dates.parseUtcDay(j['targetDate']),
         status: asString(j['status'], 'active'),
         order: j['order'] == null ? null : asInt(j['order']),
@@ -114,18 +102,7 @@ class Goal {
         'currentValue': currentValue,
         'unit': unit,
         'manualProgress': manualProgress,
-        // Emitted as a UTC-MIDNIGHT INSTANT, which is what the server sends and
-        // therefore what fromJson's parseUtcDay is built to read back.
-        //
-        // NOT `Dates.ymd(...)`. parseUtcDay is not the inverse of ymd: a bare
-        // yyyy-MM-dd parses as LOCAL midnight and is then converted to UTC, so
-        // east of UTC it lands on the previous calendar day. The editor still
-        // SENDS ymd, because that is what the write path expects — the two
-        // directions genuinely use different shapes.
-        'targetDate': targetDate == null
-            ? null
-            : DateTime.utc(targetDate!.year, targetDate!.month, targetDate!.day)
-                .toIso8601String(),
+        'targetDate': targetDate == null ? null : Dates.ymd(targetDate!),
         'status': status,
         'order': order,
         'taskTotal': taskTotal,

@@ -18,6 +18,7 @@ import '../../core/offline/queue_op.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
+import '../../widgets/unsaved_guard.dart';
 import 'repeat_fields.dart';
 import 'task_actions.dart';
 import '../../core/l10n.dart';
@@ -67,6 +68,27 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
 
   bool get _isEdit => widget.task != null;
 
+  late final List<TextEditingController> _typed = [
+    _title, _desc, _estimate, _tagInput, _stepInput, //
+  ];
+
+  /// All that is entered here, now and when the form was opened. A step that is on its
+  /// way can still be read in its box, and is added whether this form is left or not.
+  List<Object?> _entered() => [
+        for (final TextEditingController field in _typed)
+          field == _stepInput && field.text.trim() == _adding?.$1 ? '' : field.text,
+        _priority, _dueDate, _startDate, _repeat, _repeatWrong, _listId, _goalId,
+        _tags.length, ..._tags, ..._reminders, //
+      ];
+  late final List<Object?> _atFirst;
+
+  /// The words that a new task came with, from quick add or another app, are not kept
+  /// anywhere else either.
+  bool _unsaved() =>
+      !_saving &&
+      (!listEquals(_entered(), _atFirst) ||
+          !_isEdit && (_title.text.isNotEmpty || _desc.text.isNotEmpty));
+
   @override
   void initState() {
     super.initState();
@@ -90,6 +112,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     final queue = ref.read(queueFlusherProvider);
     final account = queue.account;
     _stillMine = () => queue.account == account;
+    _atFirst = _entered();
   }
 
   @override
@@ -216,7 +239,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     // What is on its way can still be read in the box.
     if (title.isEmpty || title == onItsWay) return before;
     final added = _sendStep(title, listId, before);
-    _adding = (title, added);
+    setState(() => _adding = (title, added));
     return added;
   }
 
@@ -248,6 +271,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
       return false;
     } finally {
       if (_adding?.$1 == title) _adding = null;
+      if (mounted) setState(() {});
     }
   }
 
@@ -335,7 +359,10 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      UnsavedGuard(typed: _typed, unsaved: _unsaved, child: _form(context));
+
+  Widget _form(BuildContext context) {
     final lists = ref.watch(allListsProvider);
     _listsSeen.addAll(lists.map((l) => l.id));
     final goals = ref.watch(allGoalsProvider);
@@ -437,7 +464,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             value: _repeat,
             day: _dueDate ?? ref.watch(todayProvider),
             onChanged: _setRepeat,
-            onWrong: (bool wrong) => _repeatWrong = wrong,
+            onWrong: (bool wrong) => setState(() => _repeatWrong = wrong),
           ),
           const SizedBox(height: 20),
           _label(tr('List')),

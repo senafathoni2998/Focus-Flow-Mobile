@@ -532,6 +532,100 @@ void main() {
     }
   });
 
+  group('the back button', () {
+    /// Whether the app has told Android that it has a use for it. If not, Android 16
+    /// and later close the app without asking.
+    late bool ours;
+    late bool left;
+
+    Future<void> open(WidgetTester tester, String tab) async {
+      ours = left = false;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final TestDefaultBinaryMessenger android = tester.binding.defaultBinaryMessenger;
+      android.setMockMethodCallHandler(SystemChannels.platform, (MethodCall call) async {
+        if (call.method == 'SystemNavigator.setFrameworkHandlesBack') ours = call.arguments as bool;
+        if (call.method == 'SystemNavigator.pop') left = true;
+        return null;
+      });
+      addTearDown(() => android.setMockMethodCallHandler(SystemChannels.platform, null));
+      await show(tester, home: const HomeShell());
+      await tap(tester, find.widgetWithText(NavigationDestination, tab));
+    }
+
+    Future<void> back(WidgetTester tester) async {
+      if (!ours) {
+        left = true;
+        return;
+      }
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    ShellTab tab() => app.read(shellTabProvider);
+
+    for (final String name in <String>['Upcoming', 'Tasks', 'Habits', 'More']) {
+      testWidgets('goes from $name to Today, and from there out', (WidgetTester tester) async {
+        await open(tester, name);
+        await back(tester);
+        expect((tab(), left), (ShellTab.today, false));
+        await back(tester);
+        expect(left, isTrue);
+      });
+    }
+
+    testWidgets('closes the drawer first', (WidgetTester tester) async {
+      await open(tester, 'Tasks');
+      await tap(tester, find.byTooltip('Open navigation menu'));
+      expect(find.byType(Drawer), findsOneWidget);
+      await back(tester);
+      expect(find.byType(Drawer), findsNothing);
+      expect((tab(), left), (ShellTab.tasks, false));
+    });
+
+    testWidgets('ends the filter first', (WidgetTester tester) async {
+      await open(tester, 'Tasks');
+      await tap(tester, find.byTooltip('More options'));
+      await tap(tester, find.text('Filter this view'));
+      await tester.enterText(find.byType(TextField), 'rent');
+      expect(app.read(taskFilterProvider).search, 'rent');
+      await back(tester);
+      expect(find.byType(TextField), findsNothing);
+      expect(app.read(taskFilterProvider).search, '');
+      expect((tab(), left), (ShellTab.tasks, false));
+    });
+
+    testWidgets('leaves a filter alone that is on another tab', (WidgetTester tester) async {
+      await open(tester, 'Tasks');
+      await tap(tester, find.byTooltip('More options'));
+      await tap(tester, find.text('Filter this view'));
+      await tester.enterText(find.byType(TextField), 'rent');
+      await tap(tester, find.widgetWithText(NavigationDestination, 'Habits'));
+      await back(tester);
+      expect((tab(), left), (ShellTab.today, false));
+      expect(app.read(taskFilterProvider).search, 'rent');
+    });
+
+    testWidgets('goes from a page to the tab it was opened on', (WidgetTester tester) async {
+      await open(tester, 'More');
+      await tap(tester, find.widgetWithText(ListTile, 'Goals'));
+      await back(tester);
+      expect(find.byType(ShellPage), findsNothing);
+      expect((tab(), left), (ShellTab.more, false));
+      await back(tester);
+      expect((tab(), left), (ShellTab.today, false));
+    });
+  });
+
+  testWidgets('the drawer does not wait behind another tab', (WidgetTester tester) async {
+    await show(tester, home: const HomeShell());
+    await tap(tester, find.widgetWithText(NavigationDestination, 'Tasks'));
+    await tap(tester, find.byTooltip('Open navigation menu'));
+    // The bar below is not covered by it.
+    await tap(tester, find.widgetWithText(NavigationDestination, 'Habits'));
+    await tap(tester, find.widgetWithText(NavigationDestination, 'Tasks'));
+    expect(find.byType(Drawer), findsNothing);
+  });
+
   testWidgets('a focus session is seen on Today and among the tasks', (WidgetTester tester) async {
     await show(tester,
         home: const HomeShell(),

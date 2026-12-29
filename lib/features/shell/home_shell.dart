@@ -43,13 +43,15 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
   /// and the pending value is not cleared until the post-frame callback runs.
   bool _openingShare = false;
 
+  final _tasks = GlobalKey<TasksScreenState>();
+
   /// In the order of [ShellTab].
-  static const _screens = [
-    TodayScreen(),
-    UpcomingScreen(),
-    TasksScreen(),
-    HabitsScreen(),
-    MoreScreen(),
+  late final List<Widget> _screens = [
+    const TodayScreen(),
+    const UpcomingScreen(),
+    TasksScreen(key: _tasks),
+    const HabitsScreen(),
+    const MoreScreen(),
   ];
 
   @override
@@ -101,10 +103,18 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     ref.read(catchUpProvider.notifier).state++;
   }
 
-  void _onSelect(int i) {
-    final ShellTab tab = ShellTab.values[i];
+  void _onSelect(ShellTab tab) {
+    // The bar is not covered by it, and it would still lie over the tasks later.
+    _tasks.currentState?.closeDrawer();
     ref.read(shellTabProvider.notifier).state = tab;
     _refresh(tab);
+  }
+
+  /// What is open over the tasks goes first, and then any tab goes to Today. Only from
+  /// there does the back button leave the app.
+  void _back() {
+    if (ref.read(shellTabProvider) == ShellTab.tasks && _tasks.currentState!.back()) return;
+    _onSelect(ShellTab.today);
   }
 
   /// Pull fresh data for a tab (cheap, keeps derived views current).
@@ -172,7 +182,17 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope<Object?>(
+        // Android closes the app by itself unless it is told that there is a use for
+        // the button here. An open drawer alone does not tell it.
+        canPop: ref.watch(shellTabProvider) == ShellTab.today,
+        onPopInvokedWithResult: (bool left, _) {
+          if (!left) _back();
+        },
+        child: _shell(context),
+      );
+
+  Widget _shell(BuildContext context) {
     ref.listen(todayProvider, (_, __) => _catchUp());
     // Loaded from the start, so that search has them, and a copy is on the phone
     // for when there is no signal.
@@ -281,7 +301,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
                     ?.copyWith(letterSpacing: tr.isIndonesian ? 0 : null))),
         child: NavigationBar(
         selectedIndex: index,
-        onDestinationSelected: _onSelect,
+        onDestinationSelected: (int i) => _onSelect(ShellTab.values[i]),
         destinations: [
           NavigationDestination(
               icon: const Icon(Icons.today_outlined),

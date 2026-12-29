@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -11,6 +12,8 @@ import '../../providers/goals_provider.dart';
 import '../../providers/today_provider.dart';
 import '../../widgets/common.dart';
 import '../../widgets/look_fields.dart';
+import '../../widgets/unsaved_guard.dart';
+import '../tasks/task_actions.dart';
 import '../../core/l10n.dart';
 
 class GoalsScreen extends ConsumerWidget {
@@ -279,6 +282,15 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
   DateTime? _targetDate;
   bool _saving = false;
 
+  late final List<TextEditingController> _typed = [_title, _desc, _target, _unit];
+
+  /// All that is entered here, now and when the form was opened.
+  List<Object?> _entered() => [
+        ..._typed.map((TextEditingController field) => field.text),
+        _icon, _color, _progressType, _manualProgress, _targetDate, //
+      ];
+  late final List<Object?> _atFirst;
+
   bool get _isEdit => widget.goal != null;
 
   @override
@@ -294,6 +306,7 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
     _progressType = g?.progressType ?? 'manual';
     _manualProgress = g?.manualProgress ?? 0;
     _targetDate = g?.targetDate;
+    _atFirst = _entered();
   }
 
   @override
@@ -378,27 +391,28 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
     }
   }
 
+  bool _unsaved() => !_saving && !listEquals(_entered(), _atFirst);
+
+  /// No question about the archive: the snack bar can take it back, and so can the
+  /// archive itself. What was typed would not come back.
   Future<void> _archive() async {
-    // Archiving hides the goal from every mobile screen (getGoals filters
-    // status != 'archived') and the app ships no archived view, so from the phone
-    // this is effectively irreversible — it deserves the same confirm the adjacent
-    // Delete button already has.
-    final ok = await confirmDialog(
-      context,
-      title: tr('Archive goal?'),
-      message: tr('It will be hidden from your goals list. You can restore it from the web app.'),
-    );
-    if (!ok) return;
-    try {
-      await ref.read(goalsControllerProvider.notifier).setStatus(widget.goal!.id, 'archived');
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) showError(context, e);
-    }
+    if (_unsaved() && !await askToDiscard(context)) return;
+    if (!mounted) return;
+    final GoalsController goals = ref.read(goalsControllerProvider.notifier);
+    final Goal goal = widget.goal!;
+    announceArchived(context, goal.title, goals.setStatus(goal.id, 'archived'),
+        () => goals.setStatus(goal.id, goal.status));
+    Navigator.of(context).pop();
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UnsavedGuard(
+        typed: _typed,
+        unsaved: _unsaved,
+        child: _form(context),
+      );
+
+  Widget _form(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: Text(tr(_isEdit ? 'Edit goal' : 'New goal')),

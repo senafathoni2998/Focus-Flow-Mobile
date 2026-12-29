@@ -32,11 +32,13 @@ class _HabitDetailScreenState extends ConsumerState<HabitDetailScreen> {
       .firstOrNull;
 
   Future<void> _edit(Habit habit) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => HabitEditorScreen(habit: habit)),
+    final bool? archived = await Navigator.of(context).push(
+      MaterialPageRoute<bool>(builder: (_) => HabitEditorScreen(habit: habit)),
     );
     // Deleted or archived there: nothing is left to show here.
-    if (mounted && _find(ref.read(allHabitsProvider), ref.read(queueIdMapProvider)) == null) {
+    if (mounted &&
+        (archived == true ||
+            _find(ref.read(allHabitsProvider), ref.read(queueIdMapProvider)) == null)) {
       Navigator.of(context).pop();
     }
   }

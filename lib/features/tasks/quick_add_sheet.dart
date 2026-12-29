@@ -11,6 +11,7 @@ import '../../providers/tasks_provider.dart';
 import '../../providers/today_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
+import '../../widgets/unsaved_guard.dart';
 import 'task_editor_screen.dart';
 import '../../core/l10n.dart';
 
@@ -28,6 +29,7 @@ class QuickAddSheet extends ConsumerStatefulWidget {
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
+        enableDrag: false, // see _sheet
         builder: (_) => QuickAddSheet(from: from),
       );
 
@@ -176,12 +178,28 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UnsavedGuard(
+        typed: [_line],
+        unsaved: () => _line.text.trim().isNotEmpty,
+        child: _sheet(context),
+      );
+
+  Widget _sheet(BuildContext context) {
     ref.watch(allListsProvider);
     ref.watch(taskFilterProvider);
     ref.watch(todayProvider);
     // Of a sheet that was closed, and heard while this one is open.
     ref.listen(refusedLinesProvider, (_, __) => _putBack());
+    // Swept down, a sheet goes by itself and asks nobody. So this one is asked to go.
+    return GestureDetector(
+      onVerticalDragEnd: (DragEndDetails sweep) {
+        if ((sweep.primaryVelocity ?? 0) > 500) Navigator.of(context).maybePop();
+      },
+      child: _fields(context),
+    );
+  }
+
+  Widget _fields(BuildContext context) {
     final List<(String, String)> waiting = ref.watch(refusedLinesProvider);
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),

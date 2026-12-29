@@ -124,6 +124,19 @@ Future<void> announceChange(BuildContext context, TaskChange change, String said
   }
 }
 
+/// Put a habit or a goal in the archive, and say so. [away] is under way, and [back]
+/// brings it back.
+void announceArchived(BuildContext context, String name, Future<SubmitOutcome> away,
+        Future<SubmitOutcome> Function() back) =>
+    unawaited(announceChange(
+      context,
+      TaskChange(
+        away.then((SubmitOutcome o) => (outcome: o, recurred: false, canUndo: true)),
+        back,
+      ),
+      tr('Archived "{name}"', {'name': named(name)}),
+    ));
+
 /// A task card that can be swiped: right to finish, left to another day. Holding it
 /// offers the same and delete, as do its actions for a screen reader.
 class TaskRow extends ConsumerWidget {

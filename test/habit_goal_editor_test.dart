@@ -21,6 +21,11 @@ class _Habits extends HabitsController {
     saved.add(body);
     return SubmitOutcome.sent;
   }
+
+  @override
+  Future<SubmitOutcome> archive(String id) => update(id, <String, dynamic>{'archived': true});
+  @override
+  Future<SubmitOutcome> unarchive(String id) => update(id, <String, dynamic>{'archived': false});
 }
 
 class _Goals extends GoalsController {
@@ -34,6 +39,9 @@ class _Goals extends GoalsController {
     return SubmitOutcome.sent;
   }
 
+  @override
+  Future<SubmitOutcome> setStatus(String id, String status) =>
+      update(id, <String, dynamic>{'status': status});
   @override
   Future<SubmitOutcome> delete(String id) async => SubmitOutcome.deferred;
 }
@@ -131,6 +139,35 @@ void main() {
     });
   }
 
+  // The button of the question about a goal used to say "Delete".
+  for (final (Widget form, String said, Map<String, dynamic> away, Map<String, dynamic> back)
+      in <(Widget, String, Map<String, dynamic>, Map<String, dynamic>)>[
+    (habit, 'Archived "Drink water"', <String, dynamic>{'archived': true},
+        <String, dynamic>{'archived': false}),
+    (goal, 'Archived "Run"', <String, dynamic>{'status': 'archived'},
+        <String, dynamic>{'status': 'active'}),
+    (
+      GoalEditorScreen(
+          goal: Goal.fromJson(<String, dynamic>{'id': 'g2', 'title': 'Swim', 'status': 'achieved'})),
+      'Archived "Swim"',
+      <String, dynamic>{'status': 'archived'},
+      <String, dynamic>{'status': 'achieved'},
+    ),
+  ]) {
+    testWidgets('$said is said at once, and can be undone', (WidgetTester tester) async {
+      await open(tester, form);
+      await tester.tap(find.byTooltip('Archive'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Open'), findsOneWidget);
+      expect(find.text(said), findsOneWidget);
+      expect(saved, <Map<String, dynamic>>[away]);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(saved, <Map<String, dynamic>>[away, back]);
+    });
+  }
+
   testWidgets('a goal deleted without a signal says so', (WidgetTester tester) async {
     await open(tester, goal);
     await tester.tap(find.byTooltip('Delete'));
@@ -147,4 +184,30 @@ void main() {
             of: find.byType(SegmentedButton<String>), matching: find.byIcon(Icons.check)),
         findsOneWidget);
   });
+
+  for (final (String what, Widget form, String field, Map<String, dynamic> away)
+      in <(String, Widget, String, Map<String, dynamic>)>[
+    ('habit', habit, 'Habit name', <String, dynamic>{'archived': true}),
+    ('goal', goal, 'Goal title', <String, dynamic>{'status': 'archived'}),
+  ]) {
+    testWidgets('archiving a $what asks about what was typed first', (WidgetTester tester) async {
+      await open(tester, form);
+      await tester.enterText(find.widgetWithText(TextField, field), 'Something else');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Archive'));
+      await tester.pumpAndSettle();
+      expect(find.text('Discard your changes?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Something else'), findsOneWidget);
+      expect(saved, isEmpty);
+
+      await tester.tap(find.byTooltip('Archive'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Discard'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsOneWidget);
+      expect(saved, <Map<String, dynamic>>[away]);
+    });
+  }
 }

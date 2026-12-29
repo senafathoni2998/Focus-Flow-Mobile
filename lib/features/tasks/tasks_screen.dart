@@ -21,12 +21,14 @@ import '../../core/l10n.dart';
 class TasksScreen extends ConsumerStatefulWidget {
   const TasksScreen({super.key});
   @override
-  ConsumerState<TasksScreen> createState() => _TasksScreenState();
+  ConsumerState<TasksScreen> createState() => TasksScreenState();
 }
 
 enum TaskView { list, calendar, matrix }
 
-class _TasksScreenState extends ConsumerState<TasksScreen> {
+class TasksScreenState extends ConsumerState<TasksScreen> {
+  final _scaffold = GlobalKey<ScaffoldState>();
+
   // View choice is local: it changes how the SAME filtered set is presented,
   // so it does not belong in the shared filter state.
   TaskView _view = TaskView.list;
@@ -37,6 +39,29 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  /// Close the drawer. Says whether it was open.
+  bool closeDrawer() {
+    final ScaffoldState? scaffold = _scaffold.currentState;
+    if (scaffold == null || !scaffold.isDrawerOpen) return false;
+    scaffold.closeDrawer();
+    return true;
+  }
+
+  /// What the back button does here first. False when there is nothing.
+  bool back() {
+    if (closeDrawer()) return true;
+    if (!_searching) return false;
+    _endFilter();
+    return true;
+  }
+
+  void _endFilter() {
+    _searchCtrl.clear();
+    ref.read(taskFilterProvider.notifier).state =
+        ref.read(taskFilterProvider).copyWith(search: '');
+    setState(() => _searching = false);
   }
 
   String _currentTitle() {
@@ -88,6 +113,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     final pendingStates = ref.watch(taskPendingStateProvider);
 
     return Scaffold(
+      key: _scaffold,
       drawer: const TasksDrawer(),
       appBar: AppBar(
         title: _searching
@@ -105,11 +131,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             IconButton(
               icon: const Icon(Icons.close),
               tooltip: tr('Stop filtering'),
-              onPressed: () {
-                _searchCtrl.clear();
-                ref.read(taskFilterProvider.notifier).state = filter.copyWith(search: '');
-                setState(() => _searching = false);
-              },
+              onPressed: _endFilter,
             )
           else ...[
             SearchScreen.button(context),

@@ -23,4 +23,15 @@ void main() {
     expect(rules, contains('extends com.google.gson.reflect.TypeToken'));
     expect(rules, contains('@com.google.gson.annotations.SerializedName <fields>;'));
   });
+
+  // Android draws it, and knows neither the theme of the app nor its texts.
+  group('the home-screen widget', () {
+    test('asks to be drawn again when the day is over, and answers to it', () {
+      final String provider =
+          File('android/app/src/main/kotlin/com/focusflow/mobile/FocusFlowWidgetProvider.kt')
+              .readAsStringSync();
+      expect(provider, contains('AlarmManager.RTC, midnight'));
+      expect(provider, contains('if (intent.action == NEW_DAY) refreshAll(context)'));
+    });
+  });
 }

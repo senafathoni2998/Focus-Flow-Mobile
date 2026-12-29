@@ -108,6 +108,56 @@ void main() {
     });
   });
 
+  // The widget goes by the date, for the app may not be opened before noon.
+  group('the days to come', () {
+    final List<Task> tasks = [
+      _t('late', due: _day(-1)),
+      _t('today', due: _day(0)),
+      _t('tomorrow', due: _day(1)),
+      _t('done', due: _day(2), status: 'completed'),
+      _t('friday', due: _day(4)),
+    ];
+
+    test('are written down as well, each on which something is added', () {
+      final json = jsonDecode(buildWidgetSnapshot(tasks, _now).toJson()) as Map<String, dynamic>;
+      expect(json['headline'], '2 due today');
+      expect(json['later'], [
+        {'day': '2026-08-04', 'headline': '3 due today', 'titles': ['late', 'today', 'tomorrow']},
+        {'day': '2026-08-07', 'headline': '4 due today', 'titles': ['late', 'today', 'tomorrow']},
+      ]);
+    });
+
+    test('say what the app will on that day, if nothing is done until then', () {
+      final many = [
+        for (int i = -3; i < 9; i++)
+          _t('t$i', due: _day(i, hour: 20 - i), status: i.isEven ? 'todo' : 'in-progress'),
+      ];
+      final later = buildWidgetSnapshot(many, _now).later;
+      expect(later, hasLength(8));
+      for (final WidgetDay page in later) {
+        final then = buildWidgetSnapshot(many, page.day.add(const Duration(hours: 7)));
+        expect([page.count, ...page.titles], [then.count, ...then.titles]);
+      }
+    });
+
+    test('are not without end', () {
+      final years = [for (int i = 0; i < 700; i++) _t('t$i', due: _day(i))];
+      final snapshot = buildWidgetSnapshot(years, _now);
+      expect(snapshot.later, hasLength(kWidgetDaysAhead));
+      expect(snapshot.toJson().length, lessThan(4000));
+    });
+
+    test('are a reason to draw it again', () async {
+      final launcher = _Launcher();
+      final widget = HomeWidgetService(channel: launcher);
+      await widget.push(buildWidgetSnapshot(tasks, _now));
+      await widget.push(buildWidgetSnapshot(tasks, _now));
+      expect(launcher.drawn, hasLength(1));
+      await widget.push(buildWidgetSnapshot([...tasks, _t('new', due: _day(1))], _now));
+      expect(launcher.drawn, hasLength(2));
+    });
+  });
+
   test('is drawn again for other tasks or another day, not at every refresh', () async {
     final launcher = _Launcher();
     final widget = HomeWidgetService(channel: launcher);

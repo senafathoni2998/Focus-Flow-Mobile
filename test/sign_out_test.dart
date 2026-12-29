@@ -278,6 +278,20 @@ void main() {
       expect(server.asked, isNot(contains('POST /reminders/dispatch')));
     });
 
+    test('is not marked as shown when the session ended while Android was asked', () async {
+      await NotificationService.instance.init();
+      busy['areNotificationsEnabled'] = Completer<void>();
+      app.watch(reminderPollerProvider);
+      await until(() => told('areNotificationsEnabled').isNotEmpty, 'the question to Android');
+      auth().onSessionExpired();
+      await auth().login('u1', 'secret');
+      busy['areNotificationsEnabled']!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(told('show'), isEmpty);
+      expect(server.rows('reminders'), hasLength(1)); // for the next look
+    });
+
     test('nor one that was being marked as shown', () async {
       await NotificationService.instance.init();
       final void Function() release = server.hold('/reminders/dispatch');

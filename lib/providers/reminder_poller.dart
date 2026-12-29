@@ -31,7 +31,10 @@ class ReminderPoller {
   final Ref _ref;
   Timer? _timer;
   bool _inFlight = false;
-  final Set<String> _shown = {};
+
+  /// By its time as well: the server moves a reminder, id and all, when a repeating
+  /// task is done or when it is put off on the web.
+  final Set<(String, DateTime)> _shown = {};
 
   void start() {
     if (_timer != null) return;
@@ -58,19 +61,20 @@ class ReminderPoller {
       final due = await repo.due();
       if (due.isEmpty || _timer != session) return;
 
-      final fresh = due.where((r) => !_shown.contains(r.id)).toList();
+      final fresh = due.where((r) => !_shown.contains((r.id, r.triggerAt))).toList();
       if (fresh.isEmpty) return;
+      // Claimed by a phone that keeps quiet, it would be shown nowhere. Not looked at any
+      // sooner: the request above is also how the app learns that it has a signal again.
+      if (!await NotificationService.instance.showsReminders() || _timer != session) return;
 
       // Claim them server-side FIRST. If the notification then fails to render,
       // a silent miss beats the alternative: marking after showing means a crash
       // in between replays the same alert on every future poll.
-      for (final r in fresh) {
-        _shown.add(r.id);
-      }
       await repo.dispatch(fresh.map((r) => r.id).toList());
 
       for (final r in fresh) {
         if (_timer != session) return;
+        _shown.add((r.id, r.triggerAt));
         await NotificationService.instance.show(
           id: notificationIdFor(r.id),
           title: 'Reminder',
@@ -79,9 +83,7 @@ class ReminderPoller {
       }
     } catch (e) {
       debugPrint('[reminders] poll failed: $e');
-      // Transient — the next tick retries. Ids added to _shown for a request that
-      // failed before dispatch stay claimed locally, which only costs one missed
-      // banner rather than a duplicate.
+      // Transient — the next tick retries, also what it could not claim.
     } finally {
       _inFlight = false;
     }

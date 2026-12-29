@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/auth_provider.dart';
+import '../../widgets/app_mark.dart';
 import '../../widgets/common.dart';
 import '../../widgets/server_url_dialog.dart';
 import 'register_screen.dart';
@@ -65,8 +66,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('✅', style: TextStyle(fontSize: 48), textAlign: TextAlign.center),
-                  const SizedBox(height: 8),
+                  const Center(child: AppMark()),
+                  const SizedBox(height: 16),
                   Text('FocusFlow',
                       style: Theme.of(context).textTheme.headlineMedium,
                       textAlign: TextAlign.center),

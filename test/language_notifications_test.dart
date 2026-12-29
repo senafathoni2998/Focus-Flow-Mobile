@@ -59,8 +59,9 @@ void main() {
       expect((last('zonedSchedule')['title'], last('zonedSchedule')['body']),
           ('Sesi fokus selesai', 'Waktunya istirahat.'));
       await phone.dontRing();
-      final int told = asked.length;
+      int set() => asked.where((MethodCall c) => c.method == 'zonedSchedule').length;
+      final int before = set();
       await phone.sayAgain(); // nothing is waiting
-      expect(asked.length, told);
+      expect(set(), before);
   });
 }

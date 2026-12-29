@@ -66,8 +66,6 @@ class NotificationService {
       'focusflow_timer',
       tr('Focus timer'),
       channelDescription: tr('Tells you when a focus session or a break is over.'),
-      // Or the channel would keep the name that it was first made with.
-      channelAction: AndroidNotificationChannelAction.update,
       importance: Importance.high,
       priority: Priority.high,
       // "Do not disturb" lets alarms through unless told otherwise, and people turn
@@ -83,7 +81,6 @@ class NotificationService {
       _channelId,
       tr('Task reminders'),
       channelDescription: tr('Alerts for tasks whose reminder time has arrived.'),
-      channelAction: AndroidNotificationChannelAction.update,
       importance: Importance.high,
       priority: Priority.high,
       actions: <AndroidNotificationAction>[
@@ -121,10 +118,27 @@ class NotificationService {
         const InitializationSettings(android: android),
         onDidReceiveBackgroundNotificationResponse: onNotificationAction,
       );
+      await _nameChannels();
       _ready = true;
       unawaited(_askPermission());
     } catch (e) {
       debugPrint('[notifications] init failed: $e');
+    }
+  }
+
+  /// Make the channels, or give those that are there their names in the language of the
+  /// moment. A notification makes its own if it has to, but never names it again. Its
+  /// `channelAction: update` does the opposite: without a channel, Android drops what
+  /// comes, and tells nobody.
+  Future<void> _nameChannels() async {
+    for (final NotificationDetails details in <NotificationDetails>[_timer, _reminder]) {
+      final AndroidNotificationDetails its = details.android!;
+      await _android?.createNotificationChannel(AndroidNotificationChannel(
+        its.channelId,
+        its.channelName,
+        description: its.channelDescription,
+        importance: its.importance,
+      ));
     }
   }
 
@@ -143,6 +157,7 @@ class NotificationService {
     required String title,
     required String body,
   }) async {
+    await init();
     if (!_ready) return;
     // The title is the app's own. The body is the task, as somebody typed it.
     final String heading = tr.said(title);
@@ -212,8 +227,12 @@ class NotificationService {
 
   /// The language has changed: hand Android the words again.
   Future<void> sayAgain() {
+    final Future<void> named = _inTurn('sayAgain', () async {
+      await _starting;
+      if (_ready) await _nameChannels();
+    });
     final (DateTime, String, String)? set = _set;
-    if (set == null || !set.$1.isAfter(DateTime.now())) return Future<void>.value();
+    if (set == null || !set.$1.isAfter(DateTime.now())) return named;
     return ringAt(set.$1, title: set.$2, body: set.$3);
   }
 

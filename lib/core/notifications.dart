@@ -168,6 +168,23 @@ class NotificationService {
     }
   }
 
+  /// Whether a reminder would be seen on this phone. Android can have been told to keep
+  /// the app quiet, or only its reminders.
+  Future<bool> showsReminders() async {
+    await init();
+    if (!_ready) return false;
+    try {
+      if (await _android?.areNotificationsEnabled() == false) return false;
+      final List<AndroidNotificationChannel>? channels = await _android?.getNotificationChannels();
+      return channels == null ||
+          !channels.any((AndroidNotificationChannel c) =>
+              c.id == _channelId && c.importance == Importance.none);
+    } catch (e) {
+      debugPrint('[notifications] asking failed: $e');
+      return true; // that is not a no
+    }
+  }
+
   /// Ring reminder [id] again in ten minutes, by Android itself.
   Future<void> putOff(int id, String title, String body) => _inTurn('putOff', () async {
         await init();

@@ -107,6 +107,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   // conversation state, so a second send would race the first
                   // and be answered without it.
                   IconButton.filled(
+                    tooltip: tr('Send message'),
                     onPressed: sending ? null : _send,
                     icon: sending
                         ? const SizedBox(

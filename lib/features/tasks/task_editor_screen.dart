@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants.dart';
@@ -46,6 +47,7 @@ class TaskEditorScreen extends ConsumerStatefulWidget {
 class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   late final TextEditingController _title;
   late final TextEditingController _desc;
+  late final TextEditingController _estimate;
   final _tagInput = TextEditingController();
   // Here and not in the section itself, which is gone while it is scrolled away.
   final _stepInput = TextEditingController();
@@ -73,6 +75,8 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     _title = TextEditingController(
         text: t?.title ?? preset['title'] as String? ?? widget.presetTitle ?? '');
     _desc = TextEditingController(text: t?.description ?? widget.presetDescription ?? '');
+    _estimate = TextEditingController(
+        text: '${t?.timeEstimateMin ?? preset['timeEstimateMin'] ?? ''}');
     _priority = t?.priority ?? preset['priority'] as String? ?? 'medium';
     _dueDate = t?.dueDate ?? Dates.parse(preset['dueDate']);
     _listId = t?.listId ?? preset['listId'] as String?;
@@ -92,6 +96,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   void dispose() {
     _title.dispose();
     _desc.dispose();
+    _estimate.dispose();
     _tagInput.dispose();
     _stepInput.dispose();
     super.dispose();
@@ -148,7 +153,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   }
 
   Future<void> _addReminder() async {
-    final now = DateTime.now();
+    final DateTime now = ref.read(clockProvider)();
     final date = await showDatePicker(
       context: context,
       initialDate: _dueDate ?? now,
@@ -156,10 +161,16 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
       lastDate: DateTime(now.year + 5),
     );
     if (date == null || !mounted) return;
-    final time = await showTimePicker(context: context, initialTime: TimeOfDay.now());
+    // One that is still to come: today the next full hour, and otherwise the morning.
+    final TimeOfDay soon = Dates.daysBetween(now, date) != 0
+        ? const TimeOfDay(hour: 9, minute: 0)
+        : now.hour < 23
+            ? TimeOfDay(hour: now.hour + 1, minute: 0)
+            : const TimeOfDay(hour: 23, minute: 59);
+    final time = await showTimePicker(context: context, initialTime: soon);
     if (time == null) return;
     final dt = DateTime(date.year, date.month, date.day, time.hour, time.minute);
-    setState(() => _reminders.add(dt));
+    if (!_reminders.contains(dt)) setState(() => _reminders.add(dt));
   }
 
   /// False if [raw] is too long for a tag. The server refuses it as well, but without
@@ -255,6 +266,8 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     }
     final String? listId = _listFor(_listId);
     final String? goalId = _current(_goalId);
+    final int minutes = int.tryParse(_estimate.text) ?? 0;
+    final int? estimate = minutes > 0 ? minutes : null;
     setState(() => _saving = true);
     final ctrl = ref.read(tasksControllerProvider.notifier);
     try {
@@ -273,6 +286,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           'listId': listId,
           'goalId': goalId,
           'tags': _tags,
+          if (estimate != widget.task!.timeEstimateMin) 'timeEstimateMin': estimate,
           // Only when they were changed: a repeating task that was finished without a
           // signal is on another day by the time that this arrives.
           if (_dueDate != widget.task!.dueDate)
@@ -296,9 +310,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           if (_reminders.isNotEmpty) 'reminders': _reminders.map(Dates.utcIso).toList(),
           if (_startDate != null) 'startDate': Dates.ymd(_startDate!),
           if (_repeat != null) 'recurrence': wireRepeat(_repeat, null),
-          // Has no field here.
-          if (widget.preset?['timeEstimateMin'] != null)
-            'timeEstimateMin': widget.preset!['timeEstimateMin'],
+          if (estimate != null) 'timeEstimateMin': estimate,
         });
       }
       if (mounted) {
@@ -318,7 +330,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   void _deleteTask() {
     final TaskChange change =
         ref.read(tasksControllerProvider.notifier).remove(widget.task!.id);
-    unawaited(announceChange(context, change, tr('Deleted "{title}"', {'title': widget.task!.title})));
+    unawaited(announceChange(context, change, tr('Deleted "{title}"', {'title': named(widget.task!.title)})));
     Navigator.of(context).pop();
   }
 
@@ -347,11 +359,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
         children: [
-          TextField(
-            controller: _title,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(labelText: tr('Title')),
-          ),
+          LineField(controller: _title, decoration: InputDecoration(labelText: tr('Title'))),
           const SizedBox(height: 12),
           TextField(
             controller: _desc,
@@ -388,10 +396,21 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
               ),
               if (_dueDate != null && _repeat == null)
                 IconButton(
+                  tooltip: tr('Clear due date'),
                   onPressed: () => setState(() => _dueDate = null),
                   icon: const Icon(Icons.clear),
                 ),
             ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _estimate,
+            keyboardType: TextInputType.number,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(4),
+            ],
+            decoration: InputDecoration(labelText: tr('Time estimate (min)')),
           ),
           const SizedBox(height: 20),
           _label(tr('Not before')),
@@ -422,13 +441,11 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           ),
           const SizedBox(height: 20),
           _label(tr('List')),
-          DropdownButtonFormField<String?>(
+          ChoiceField<String?>(
             // Guard against a stale/deleted list id (e.g. the list was removed, or
             // `lists` hasn't loaded yet): DropdownButton asserts the value matches
             // exactly one item, so fall back to Inbox (null) when it's absent.
-            initialValue: lists.any((l) => l.id == _current(_listId)) ? _current(_listId) : null,
-            isExpanded: true, // or a long name pushes the arrow off the screen
-            decoration: const InputDecoration(),
+            value: lists.any((l) => l.id == _current(_listId)) ? _current(_listId) : null,
             items: [
               DropdownMenuItem(value: null, child: Text(tr('Inbox'))),
               ...lists.map((l) => DropdownMenuItem(value: l.id, child: _oneLine(l.name))),
@@ -437,13 +454,11 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           ),
           const SizedBox(height: 20),
           _label(tr('Goal')),
-          DropdownButtonFormField<String?>(
+          ChoiceField<String?>(
             // Guard against a goal id that's absent from the active-goals list
             // (e.g. the linked goal was archived), which would trip the dropdown's
             // single-matching-item assertion. Fall back to "None".
-            initialValue: goals.any((g) => g.id == goalId) ? goalId : null,
-            isExpanded: true,
-            decoration: const InputDecoration(),
+            value: goals.any((g) => g.id == goalId) ? goalId : null,
             items: [
               DropdownMenuItem(value: null, child: Text(tr('None'))),
               ...goals.map((g) => DropdownMenuItem(value: g.id, child: _oneLine('${g.icon} ${g.title}'))),
@@ -462,11 +477,16 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
                       ))
                   .toList(),
             ),
+          if (_tags.isNotEmpty) const SizedBox(height: 8),
           TextField(
             controller: _tagInput,
             decoration: InputDecoration(
               hintText: tr('Add a tag'),
-              suffixIcon: IconButton(icon: const Icon(Icons.add), onPressed: () => _addTag(_tagInput.text)),
+              suffixIcon: IconButton(
+                tooltip: tr('Add a tag'),
+                icon: const Icon(Icons.add),
+                onPressed: () => _addTag(_tagInput.text),
+              ),
             ),
             onSubmitted: _addTag,
           ),
@@ -487,6 +507,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
                 leading: const Icon(Icons.notifications_none),
                 title: Text(Dates.dateTimeLabel(e.value)),
                 trailing: IconButton(
+                  tooltip: tr('Remove reminder {when}', {'when': Dates.dateTimeLabel(e.value)}),
                   icon: const Icon(Icons.clear),
                   onPressed: () => setState(() => _reminders.removeAt(e.key)),
                 ),
@@ -557,6 +578,7 @@ class _SubtasksSection extends ConsumerWidget {
               dense: true,
               contentPadding: EdgeInsets.zero,
               leading: IconButton(
+                tooltip: tr(s.isCompleted ? 'Reopen {title}' : 'Finish {title}', {'title': s.title}),
                 icon: Icon(s.isCompleted ? Icons.check_circle : Icons.radio_button_unchecked),
                 color: s.isCompleted ? Theme.of(context).colorScheme.primary : null,
                 onPressed: () => change((tasks) =>
@@ -569,11 +591,12 @@ class _SubtasksSection extends ConsumerWidget {
                 ),
               ),
               trailing: IconButton(
+                tooltip: tr('Delete {x}', {'x': s.title}),
                 icon: const Icon(Icons.clear, size: 18),
                 onPressed: () => unawaited(announceChange(
                     context,
                     ref.read(tasksControllerProvider.notifier).remove(s.id),
-                    tr('Deleted "{title}"', {'title': s.title}))),
+                    tr('Deleted "{title}"', {'title': named(s.title)}))),
               ),
             )),
         Row(
@@ -585,7 +608,8 @@ class _SubtasksSection extends ConsumerWidget {
                 onSubmitted: (_) => onAdd(),
               ),
             ),
-            IconButton(onPressed: onAdd, icon: const Icon(Icons.add)),
+            IconButton(
+                tooltip: tr('Add a subtask'), onPressed: onAdd, icon: const Icon(Icons.add)),
           ],
         ),
       ],

@@ -71,7 +71,7 @@ class _HabitRow extends ConsumerWidget {
 
     final List<String> says = <String>[
       if (habit.isAmount)
-        '${formatAmount(s.todayAmount)}/${formatAmount(habit.targetAmount ?? 1)} ${habit.unit ?? ''}'
+        '${tr.number(s.todayAmount)}/${tr.number(habit.targetAmount ?? 1)} ${habit.unit ?? ''}'
             .trim(),
       if (habit.frequencyType == 'weekly')
         tr('{done}/{target} this week', {'done': s.weeklyProgress, 'target': habit.weeklyTarget}),

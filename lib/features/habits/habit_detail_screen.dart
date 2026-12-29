@@ -181,8 +181,8 @@ class _HabitDetailScreenState extends ConsumerState<HabitDetailScreen> {
         tr(done ? 'done' : 'not done'),
         if (habit.isAmount)
           tr('{amount} of {target} {unit}', {
-            'amount': formatAmount(amount),
-            'target': formatAmount(target),
+            'amount': tr.number(amount),
+            'target': tr.number(target),
             'unit': habit.unit ?? '',
           }).trim(),
         if (!scheduled) tr('not scheduled'),
@@ -245,7 +245,7 @@ class _HabitDetailScreenState extends ConsumerState<HabitDetailScreen> {
           ),
           Expanded(
             child: Text(
-              '${formatAmount(amount)} / ${formatAmount(habit.targetAmount ?? 1)} ${habit.unit ?? ''}'
+              '${tr.number(amount)} / ${tr.number(habit.targetAmount ?? 1)} ${habit.unit ?? ''}'
                   .trim(),
               textAlign: TextAlign.center,
             ),

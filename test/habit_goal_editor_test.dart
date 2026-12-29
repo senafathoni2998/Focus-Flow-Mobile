@@ -33,6 +33,9 @@ class _Goals extends GoalsController {
     saved.add(body);
     return SubmitOutcome.sent;
   }
+
+  @override
+  Future<SubmitOutcome> delete(String id) async => SubmitOutcome.deferred;
 }
 
 void main() {
@@ -48,8 +51,20 @@ void main() {
         habitsControllerProvider.overrideWith((Ref ref) => _Habits(ref, saved)),
         goalsControllerProvider.overrideWith((Ref ref) => _Goals(ref, saved)),
       ],
-      child: MaterialApp(home: editor),
+      child: MaterialApp(
+        home: Builder(
+          builder: (BuildContext context) => Scaffold(
+            body: TextButton(
+              onPressed: () =>
+                  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => editor)),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
     ));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
   }
 
   final Widget habit = HabitEditorScreen(
@@ -115,4 +130,21 @@ void main() {
       }
     });
   }
+
+  testWidgets('a goal deleted without a signal says so', (WidgetTester tester) async {
+    await open(tester, goal);
+    await tester.tap(find.byTooltip('Delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Saved offline'), findsOneWidget);
+  });
+
+  testWidgets('one kind of habit is ticked, not both', (WidgetTester tester) async {
+    await open(tester, habit);
+    expect(
+        find.descendant(
+            of: find.byType(SegmentedButton<String>), matching: find.byIcon(Icons.check)),
+        findsOneWidget);
+  });
 }

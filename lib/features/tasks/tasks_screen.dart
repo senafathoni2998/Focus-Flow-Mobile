@@ -104,6 +104,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           if (_searching)
             IconButton(
               icon: const Icon(Icons.close),
+              tooltip: tr('Stop filtering'),
               onPressed: () {
                 _searchCtrl.clear();
                 ref.read(taskFilterProvider.notifier).state = filter.copyWith(search: '');

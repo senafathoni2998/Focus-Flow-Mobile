@@ -48,7 +48,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       context,
       asOne(<TaskChange>[for (final Task t in overdue) tasks.move(t.id, today)]),
       overdue.length == 1
-          ? tr('Moved "{title}" to today', {'title': overdue.single.title})
+          ? tr('Moved "{title}" to today', {'title': named(overdue.single.title)})
           : tr('Moved {n} tasks to today', {'n': overdue.length}),
     ));
   }

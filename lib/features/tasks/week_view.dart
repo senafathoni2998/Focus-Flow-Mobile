@@ -94,7 +94,7 @@ class _WeekViewState extends ConsumerState<WeekView> {
         if (mounted) setState(() => _moved = <String, (DateTime, String)>{});
       }),
       moves.length == 1
-          ? tr('Moved "{title}"', {'title': moves.single.task.title})
+          ? tr('Moved "{title}"', {'title': named(moves.single.task.title)})
           : tr('Moved {n} tasks', {'n': moves.length}),
     ));
   }

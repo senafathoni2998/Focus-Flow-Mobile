@@ -13,6 +13,7 @@ import 'account_section.dart';
 import 'day_hours_section.dart';
 import 'focus_settings_section.dart';
 import 'language_section.dart';
+import '../../core/app_version.dart';
 import '../../core/l10n.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -130,7 +131,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ListTile(
             leading: const Icon(Icons.info_outline),
             title: const Text('FocusFlow Mobile'),
-            subtitle: Text(tr('Android client for the self-hosted FocusFlow app · v1.0.0')),
+            subtitle: Text(<String>[
+              tr('Android client for the self-hosted FocusFlow app'),
+              if (ref.watch(appVersionProvider).valueOrNull case final String version)
+                tr('Version {version}', {'version': version}),
+            ].join('\n')),
           ),
           const Divider(),
           const SizedBox(height: 8),

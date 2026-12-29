@@ -10,6 +10,7 @@ import '../../providers/filter_provider.dart';
 import '../../providers/goals_provider.dart';
 import '../../providers/today_provider.dart';
 import '../../widgets/common.dart';
+import '../../widgets/look_fields.dart';
 import '../../core/l10n.dart';
 
 class GoalsScreen extends ConsumerWidget {
@@ -90,8 +91,10 @@ class _GoalCard extends ConsumerWidget {
     final p = goal.progress;
     final GoalPace? pace = p.pace;
     final DateTime? target = goal.targetDate;
-    final int? daysLeft =
-        target == null ? null : Dates.daysBetween(ref.watch(todayProvider), target);
+    // Of no more use once it is there, as on the web.
+    final int? daysLeft = target == null || p.isAchieved || goal.status == 'achieved'
+        ? null
+        : Dates.daysBetween(ref.watch(todayProvider), target);
     final ctrl = ref.read(goalsControllerProvider.notifier);
 
     Future<void> run(Future<SubmitOutcome> Function() f) async {
@@ -114,9 +117,9 @@ class _GoalCard extends ConsumerWidget {
             {'done': goal.taskCompleted ?? 0, 'total': goal.taskTotal ?? 0});
       }
       if (goal.isNumeric) {
-        return '${_fmt(goal.currentValue)} / ${_fmt(goal.targetValue ?? 0)} ${goal.unit ?? ''}';
+        return '${tr.number(goal.currentValue)} / ${tr.number(goal.targetValue ?? 0)} ${goal.unit ?? ''}';
       }
-      return '${goal.manualProgress}%';
+      return ''; // the percentage is all there is
     }
 
     return SoftCard(
@@ -198,7 +201,7 @@ class _GoalCard extends ConsumerWidget {
                   _deadline(daysLeft),
                   style: TextStyle(
                     fontSize: 12,
-                    color: daysLeft < 0 && !p.isAchieved ? scheme.error : scheme.onSurfaceVariant,
+                    color: daysLeft < 0 ? scheme.error : scheme.onSurfaceVariant,
                   ),
                 ),
             ],
@@ -252,8 +255,6 @@ class _GoalCard extends ConsumerWidget {
     if (days == 0) return tr('Due today');
     return tr('{n}d left', {'n': days});
   }
-
-  String _fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
 }
 
 /// Create / edit a goal.
@@ -366,8 +367,12 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
         title: tr('Delete goal?'), message: tr('Linked tasks are kept.'));
     if (!ok) return;
     try {
-      await ref.read(goalsControllerProvider.notifier).delete(widget.goal!.id);
-      if (mounted) Navigator.of(context).pop();
+      final SubmitOutcome outcome =
+          await ref.read(goalsControllerProvider.notifier).delete(widget.goal!.id);
+      if (mounted) {
+        if (outcome == SubmitOutcome.deferred) showOfflineSaved(context);
+        Navigator.of(context).pop();
+      }
     } catch (e) {
       if (mounted) showError(context, e);
     }
@@ -407,11 +412,7 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
         children: [
-          TextField(
-            controller: _title,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(labelText: tr('Goal title')),
-          ),
+          LineField(controller: _title, decoration: InputDecoration(labelText: tr('Goal title'))),
           const SizedBox(height: 12),
           TextField(
             controller: _desc,
@@ -420,45 +421,16 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
             decoration: InputDecoration(labelText: tr('Notes')),
           ),
           const SizedBox(height: 20),
-          _label(tr('Icon')),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: kIconChoices.map((e) {
-              final sel = _icon == e;
-              return GestureDetector(
-                onTap: () => setState(() => _icon = e),
-                child: CircleAvatar(
-                  backgroundColor: sel
-                      ? Theme.of(context).colorScheme.primaryContainer
-                      : Theme.of(context).colorScheme.surfaceContainerHighest,
-                  child: Text(e, style: const TextStyle(fontSize: 18)),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 20),
-          _label(tr('Color')),
-          Wrap(
-            spacing: 10,
-            children: kSemanticColors.map((c) {
-              final sel = _color == c;
-              return GestureDetector(
-                onTap: () => setState(() => _color = c),
-                child: CircleAvatar(
-                  radius: 18,
-                  backgroundColor: semanticColor(c),
-                  child: sel ? const Icon(Icons.check, color: Colors.white, size: 18) : null,
-                ),
-              );
-            }).toList(),
+          LookFields(
+            icon: _icon,
+            color: _color,
+            onIcon: (String icon) => setState(() => _icon = icon),
+            onColor: (String color) => setState(() => _color = color),
           ),
           const SizedBox(height: 20),
           _label(tr('Track progress by')),
-          DropdownButtonFormField<String>(
-            initialValue: _progressType,
-            decoration: const InputDecoration(),
-            isExpanded: true, // or a long one runs off the screen
+          ChoiceField<String>(
+            value: _progressType,
             items: [
               DropdownMenuItem(value: 'manual', child: Text(tr('Manual percentage'))),
               DropdownMenuItem(value: 'numeric', child: Text(tr('A number (e.g. 10 books)'))),
@@ -525,7 +497,11 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
                 ),
               ),
               if (_targetDate != null)
-                IconButton(onPressed: () => setState(() => _targetDate = null), icon: const Icon(Icons.clear)),
+                IconButton(
+                  tooltip: tr('Clear deadline'),
+                  onPressed: () => setState(() => _targetDate = null),
+                  icon: const Icon(Icons.clear),
+                ),
             ],
           ),
         ],

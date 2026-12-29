@@ -4,6 +4,7 @@ import '../../core/constants.dart';
 import '../../core/date_format.dart';
 import '../../core/recurrence.dart';
 import '../../core/l10n.dart';
+import '../../widgets/common.dart';
 
 /// How a task repeats: every so often, on which days, and until when. The choices
 /// are those of the web's `RepeatFields.tsx`.
@@ -124,10 +125,8 @@ class _RepeatFieldsState extends State<RepeatFields> with AutomaticKeepAliveClie
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DropdownButtonFormField<String?>(
-          initialValue: v?.freq,
-          isExpanded: true,
-          decoration: const InputDecoration(),
+        ChoiceField<String?>(
+          value: v?.freq,
           items: [
             DropdownMenuItem(value: null, child: Text(tr('Does not repeat'))),
             for (final String f in kRecurrenceFreqs)
@@ -172,11 +171,9 @@ class _RepeatFieldsState extends State<RepeatFields> with AutomaticKeepAliveClie
               onChanged: (bool? on) => _change(anchorMode: on == true ? 'completion' : 'due'),
             ),
           const SizedBox(height: 8),
-          DropdownButtonFormField<String>(
+          ChoiceField<String>(
             key: ValueKey<String>('ends ${v.until != null}${v.times != null}'),
-            initialValue: v.until != null ? 'until' : v.times != null ? 'times' : 'never',
-            isExpanded: true,
-            decoration: const InputDecoration(),
+            value: v.until != null ? 'until' : v.times != null ? 'times' : 'never',
             items: [
               DropdownMenuItem(value: 'never', child: Text(tr('Never ends'))),
               DropdownMenuItem(value: 'until', child: Text(tr('Ends on'))),

@@ -51,12 +51,14 @@ class Dates {
           .difference(DateTime.utc(from.year, from.month, from.day))
           .inDays;
 
-  /// A friendly relative label for an all-day due date.
-  static String relativeDay(DateTime due, DateTime now) {
+  /// A friendly relative label for an all-day due date: "Tomorrow", and [inSentence]
+  /// "tomorrow".
+  static String relativeDay(DateTime due, DateTime now, {bool inSentence = false}) {
     final diff = daysBetween(now, due);
-    if (diff == 0) return tr('Today');
-    if (diff == 1) return tr('Tomorrow');
-    if (diff == -1) return tr('Yesterday');
+    if (diff.abs() <= 1) {
+      final String day = tr(const <String>['Yesterday', 'Today', 'Tomorrow'][diff + 1]);
+      return inSentence ? day.toLowerCase() : day;
+    }
     if (diff < 0) return tr.date(due); // overdue -> plain date
     if (diff < 7) return tr.weekday(due); // within a week -> weekday
     if (due.year == now.year) return tr.date(due);

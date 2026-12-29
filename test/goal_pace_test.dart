@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:focusflow_mobile/core/l10n.dart';
 import 'package:focusflow_mobile/core/offline/goal_overlay.dart';
 import 'package:focusflow_mobile/core/offline/queue_op.dart';
 import 'package:focusflow_mobile/core/theme.dart';
@@ -17,6 +18,7 @@ Map<String, dynamic> row({
   String? unit = 'books',
   Map<String, dynamic>? pace,
   String id = 'g1',
+  Map<String, dynamic> more = const <String, dynamic>{},
 }) =>
     <String, dynamic>{
       'id': id,
@@ -30,6 +32,7 @@ Map<String, dynamic> row({
       'unit': unit,
       'status': 'active',
       'progress': <String, dynamic>{'percent': 25, 'isAchieved': false, 'pace': pace},
+      ...more,
     };
 const Map<String, dynamic> behind =
     <String, dynamic>{'expected': 40, 'behind': 3, 'doneBy': '2027-01-30'};
@@ -166,5 +169,59 @@ void main() {
   testWidgets('fits with large text', (WidgetTester tester) async {
     await show(tester, <Map<String, dynamic>>[row(pace: behind)], textScale: 2);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a percentage that was set by hand is said once', (WidgetTester tester) async {
+    await show(tester, <Map<String, dynamic>>[
+      row(type: 'manual', more: <String, dynamic>{
+        'progress': <String, dynamic>{'percent': 40, 'isAchieved': false},
+      }),
+    ]);
+    expect(find.text('40%'), findsOneWidget);
+  });
+
+  group('the deadline', () {
+    Future<void> open(WidgetTester tester, String date, Map<String, dynamic> more) =>
+        show(tester, <Map<String, dynamic>>[
+          row(more: <String, dynamic>{'targetDate': date, ...more}),
+        ]);
+
+    testWidgets('is named while there is something left to do', (WidgetTester tester) async {
+      await open(tester, '2026-12-25', const <String, dynamic>{});
+      expect(find.text('3d overdue'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, '2027-01-07', const <String, dynamic>{});
+      expect(find.text('10d left'), findsOneWidget);
+    });
+
+    for (final (String name, Map<String, dynamic> more) in <(String, Map<String, dynamic>)>[
+      ('its measure is full', <String, dynamic>{
+        'progress': <String, dynamic>{'percent': 100, 'isAchieved': true},
+      }),
+      ('it was marked achieved', <String, dynamic>{'status': 'achieved'}),
+    ]) {
+      testWidgets('is not when $name', (WidgetTester tester) async {
+        for (final String date in <String>['2026-12-25', '2027-01-07']) {
+          await open(tester, date, more);
+          expect(find.textContaining('overdue'), findsNothing);
+          expect(find.textContaining('left'), findsNothing);
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
+    }
+  });
+
+  testWidgets('decimals are written as the language does', (WidgetTester tester) async {
+    final Map<String, dynamic> run = row(unit: 'km', more: <String, dynamic>{
+      'currentValue': 42.25,
+      'targetValue': 100,
+    });
+    await show(tester, <Map<String, dynamic>>[run]);
+    expect(find.text('42.3 / 100 km'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    L10n.choice = LanguageChoice.id;
+    addTearDown(() => L10n.choice = LanguageChoice.phone);
+    await show(tester, <Map<String, dynamic>>[run]);
+    expect(find.text('42,3 / 100 km'), findsOneWidget);
   });
 }

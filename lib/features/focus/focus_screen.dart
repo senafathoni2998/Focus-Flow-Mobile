@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/l10n.dart';
+import '../../widgets/common.dart';
 import '../../core/theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/dashboard_provider.dart';
@@ -105,10 +106,9 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
           const SizedBox(height: 28),
 
           if (s.type == 'pomodoro')
-            DropdownButtonFormField<String?>(
-              initialValue: openTasks.any((t) => t.id == s.taskId) ? s.taskId : null,
-              isExpanded: true, // or a long title pushes the arrow off the screen
-              decoration: InputDecoration(labelText: tr('Working on (optional)')),
+            ChoiceField<String?>(
+              value: openTasks.any((t) => t.id == s.taskId) ? s.taskId : null,
+              label: tr('Working on (optional)'),
               items: [
                 DropdownMenuItem(value: null, child: Text(tr('Nothing in particular'))),
                 ...openTasks.map(

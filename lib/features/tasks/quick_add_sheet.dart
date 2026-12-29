@@ -10,6 +10,7 @@ import '../../providers/filter_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/today_provider.dart';
 import '../../providers/write_queue_provider.dart';
+import '../../widgets/common.dart';
 import 'task_editor_screen.dart';
 import '../../core/l10n.dart';
 
@@ -131,8 +132,8 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
           await ref.read(tasksControllerProvider.notifier).create(body);
       if (!mounted) return;
       setState(() => _said = outcome == SubmitOutcome.deferred
-          ? tr('Saved "{title}" offline — will sync later', {'title': title})
-          : tr('Added "{title}"', {'title': title}));
+          ? tr('Saved "{title}" offline — will sync later', {'title': named(title)})
+          : tr('Added "{title}"', {'title': named(title)}));
       _putBack();
     } catch (e) {
       // Signed out meanwhile, and what was typed is not for who is here now.
@@ -188,11 +189,9 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextField(
+          LineField(
             controller: _line,
             autofocus: true,
-            textCapitalization: TextCapitalization.sentences,
-            textInputAction: TextInputAction.done,
             decoration: InputDecoration(hintText: tr('e.g. Pay rent tomorrow 9am #home')),
             onChanged: (_) {
               setState(() => _said = '');

@@ -139,4 +139,12 @@ void main() {
     expect(find.text('Delete tag'), findsOneWidget);
     semantics.dispose();
   });
+
+  // Holding it did, and nothing said so.
+  testWidgets('a saved view has a button to delete it', (WidgetTester tester) async {
+    await open(tester, <SavedFilter>[week]);
+    await tester.tap(find.byTooltip('Delete saved view This week'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete "This week"? Your tasks are not affected.'), findsOneWidget);
+  });
 }

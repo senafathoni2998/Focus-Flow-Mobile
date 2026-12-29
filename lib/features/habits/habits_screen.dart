@@ -10,6 +10,7 @@ import '../../providers/filter_provider.dart';
 import '../../providers/habits_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
+import '../../widgets/look_fields.dart';
 import 'habit_detail_screen.dart';
 import '../../core/l10n.dart';
 
@@ -24,8 +25,6 @@ Future<void> saveCheckIn(BuildContext context, Future<SubmitOutcome> Function() 
     if (context.mounted) showError(context, e);
   }
 }
-
-String formatAmount(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
 
 class HabitsScreen extends ConsumerWidget {
   const HabitsScreen({super.key});
@@ -156,8 +155,8 @@ class _HabitCard extends ConsumerWidget {
                   const SizedBox(height: 4),
                   Text(
                     tr('{done} / {target} {unit} today', {
-                      'done': formatAmount(s.todayAmount),
-                      'target': formatAmount(habit.targetAmount ?? 1),
+                      'done': tr.number(s.todayAmount),
+                      'target': tr.number(habit.targetAmount ?? 1),
                       'unit': habit.unit ?? '',
                     }),
                     style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
@@ -360,51 +359,20 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
         children: [
-          TextField(
-            controller: _name,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(labelText: tr('Habit name')),
-          ),
+          LineField(controller: _name, decoration: InputDecoration(labelText: tr('Habit name'))),
           const SizedBox(height: 20),
-          _label(tr('Icon')),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: kIconChoices.map((e) {
-              final sel = _icon == e;
-              return GestureDetector(
-                onTap: () => setState(() => _icon = e),
-                child: CircleAvatar(
-                  backgroundColor: sel
-                      ? Theme.of(context).colorScheme.primaryContainer
-                      : Theme.of(context).colorScheme.surfaceContainerHighest,
-                  child: Text(e, style: const TextStyle(fontSize: 18)),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 20),
-          _label(tr('Color')),
-          Wrap(
-            spacing: 10,
-            children: kSemanticColors.map((c) {
-              final sel = _color == c;
-              return GestureDetector(
-                onTap: () => setState(() => _color = c),
-                child: CircleAvatar(
-                  radius: 18,
-                  backgroundColor: semanticColor(c),
-                  child: sel ? const Icon(Icons.check, color: Colors.white, size: 18) : null,
-                ),
-              );
-            }).toList(),
+          LookFields(
+            icon: _icon,
+            color: _color,
+            onIcon: (String icon) => setState(() => _icon = icon),
+            onColor: (String color) => setState(() => _color = color),
           ),
           const SizedBox(height: 20),
           _label(tr('Goal type')),
           SegmentedButton<String>(
             segments: [
-              ButtonSegment(value: 'achieve', label: Text(tr('Do it')), icon: const Icon(Icons.check)),
-              ButtonSegment(value: 'amount', label: Text(tr('Amount')), icon: const Icon(Icons.tag)),
+              ButtonSegment(value: 'achieve', label: Text(tr('Do it'))),
+              ButtonSegment(value: 'amount', label: Text(tr('Amount'))),
             ],
             selected: {_goalType},
             onSelectionChanged: (s) => setState(() => _goalType = s.first),
@@ -432,10 +400,8 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
           ],
           const SizedBox(height: 20),
           _label(tr('Frequency')),
-          DropdownButtonFormField<String>(
-            initialValue: _frequencyType,
-            decoration: const InputDecoration(),
-            isExpanded: true, // or a long one runs off the screen
+          ChoiceField<String>(
+            value: _frequencyType,
             items: [
               DropdownMenuItem(value: 'daily', child: Text(tr('Every day'))),
               DropdownMenuItem(value: 'specific', child: Text(tr('Specific days of the week'))),

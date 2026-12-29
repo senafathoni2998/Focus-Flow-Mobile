@@ -324,4 +324,24 @@ void main() {
     expect(find.byTooltip('New task').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  // It used to take up half the screen.
+  testWidgets('a long title is named short in the snack bar', (WidgetTester tester) async {
+    const String long = 'Send the quarterly figures to the accountant and ask about the rest';
+    await show(tester, rows: <Task>[task('t1', long)]);
+    await swipe(tester, long, right: true);
+    expect(find.text('Finished "Send the quarterly figures to…"'), findsOneWidget);
+  });
+
+  testWidgets('the snack bar names the day as in a sentence', (WidgetTester tester) async {
+    await show(tester);
+    for (final (String item, String day) in <(String, String)>[
+      ('Tomorrow', 'tomorrow'),
+      ('Next week', 'Jan 4, 2027'),
+    ]) {
+      await swipe(tester, 'Buy milk', right: false);
+      await choose(tester, item);
+      expect(find.text('Moved "Buy milk" to $day'), findsOneWidget);
+    }
+  });
 }

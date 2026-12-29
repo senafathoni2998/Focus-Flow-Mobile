@@ -4,4 +4,8 @@
     <string name="widget_open_app">Buka aplikasi untuk sinkron</string>
     <string name="widget_nothing_due">Tidak ada tenggat hari ini</string>
     <string name="widget_due">%1$d tenggat hari ini</string>
+    <string name="widget_sample_headline">3 tenggat hari ini</string>
+    <string name="widget_sample_1">• Telepon bank</string>
+    <string name="widget_sample_2">• Beli susu</string>
+    <string name="widget_sample_3">• Siram tanaman</string>
 </resources>

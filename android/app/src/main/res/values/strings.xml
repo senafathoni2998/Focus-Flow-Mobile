@@ -6,4 +6,9 @@
     <string name="widget_open_app">Open the app to sync</string>
     <string name="widget_nothing_due">Nothing due today</string>
     <string name="widget_due">%1$d due today</string>
+    <!-- Made up, for the same place as the description. -->
+    <string name="widget_sample_headline">3 due today</string>
+    <string name="widget_sample_1">• Call the bank</string>
+    <string name="widget_sample_2">• Buy milk</string>
+    <string name="widget_sample_3">• Water the plants</string>
 </resources>

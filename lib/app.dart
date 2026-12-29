@@ -14,6 +14,7 @@ import 'providers/session_provider.dart';
 import 'providers/share_provider.dart';
 import 'providers/widget_provider.dart';
 import 'providers/write_queue_provider.dart';
+import 'widgets/app_mark.dart';
 
 class FocusFlowApp extends ConsumerStatefulWidget {
   const FocusFlowApp({super.key});
@@ -118,7 +119,7 @@ class _Splash extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('✅', style: TextStyle(fontSize: 56)),
+            const AppMark(),
             const SizedBox(height: 16),
             Text('FocusFlow', style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 24),

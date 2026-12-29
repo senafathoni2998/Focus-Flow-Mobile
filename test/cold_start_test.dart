@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:focusflow_mobile/app.dart';
 import 'package:focusflow_mobile/core/api_client.dart';
+import 'package:focusflow_mobile/core/api_exception.dart';
 import 'package:focusflow_mobile/core/config.dart';
 import 'package:focusflow_mobile/core/offline/queue_op.dart';
 import 'package:focusflow_mobile/core/offline/write_queue_store.dart';
@@ -80,11 +81,15 @@ Map<String, dynamic> _task(String id, String title) =>
 /// A server with three tasks. Notes where each request was sent, and takes
 /// longer over the whole list than over a single row, as a real one does.
 class _RecordingClient extends ApiClient {
-  _RecordingClient({required super.storage, required super.apiBase, required this.sent})
+  _RecordingClient(
+      {required super.storage, required super.apiBase, required this.sent, required this.taking})
       : _apiBase = apiBase;
 
   final String _apiBase;
   final List<String> sent;
+
+  /// How long it takes over a change. Null: there is no signal.
+  final Duration? Function() taking;
 
   @override
   Future<dynamic> getJson(
@@ -132,7 +137,9 @@ class _RecordingClient extends ApiClient {
     String? idempotencyKey,
   }) async {
     sent.add('$_apiBase$path');
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final Duration? time = taking();
+    if (time == null) throw ApiException('No signal', neverConnected: true);
+    await Future<void>.delayed(time);
     return (
       status: 200,
       data: <String, dynamic>{'task': _task('t2', 'Call the bank')},
@@ -164,6 +171,7 @@ void main() {
     _LateKeystore keystore, {
     QueueDoc unsent = const QueueDoc(),
     DateTime Function() clock = DateTime.now,
+    Duration? Function()? taking,
   }) async {
     sent = <String>[];
     await tester.pumpWidget(ProviderScope(
@@ -175,6 +183,7 @@ void main() {
               storage: keystore,
               apiBase: AppConfig(baseUrl: ref.watch(apiBaseProvider)).apiBase,
               sent: sent,
+              taking: taking ?? () => const Duration(milliseconds: 50),
             )),
       ],
       child: const MaterialApp(home: AuthGate()),
@@ -238,7 +247,7 @@ void main() {
     expect(inTasks('Water the plants'), findsOneWidget);
   });
 
-  testWidgets('leaves room for the status bar once, also under the line about being offline',
+  testWidgets('leaves room for the status bar, also with the line about being offline',
       (WidgetTester tester) async {
     tester.view.padding = const FakeViewPadding(top: 90);
     addTearDown(tester.view.reset);
@@ -254,10 +263,70 @@ void main() {
     unawaited(ProviderScope.containerOf(tester.element(find.byType(HomeShell)))
         .read(tasksControllerProvider.notifier)
         .update('t2', <String, dynamic>{'title': 'Call the bank'}));
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
 
     expect(find.text('Offline — 1 change waiting'), findsOneWidget);
-    expect(tester.getSize(find.byType(AppBar).first).height, kToolbarHeight);
+    expect(tester.getSize(find.byType(AppBar).first).height, kToolbarHeight + room);
+  });
+
+  group('the line about unsent changes', () {
+    final Finder line = find.textContaining(RegExp('Sending|waiting'));
+    late Duration? taking;
+
+    Future<void> openWith(WidgetTester tester, Duration? time) async {
+      taking = time;
+      final _LateKeystore keystore = _LateKeystore(token: 'bearer');
+      await launch(tester, keystore, taking: () => taking);
+      keystore.ready.complete();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    void change(WidgetTester tester, String title) =>
+        unawaited(ProviderScope.containerOf(tester.element(find.byType(HomeShell)))
+            .read(tasksControllerProvider.notifier)
+            .update('t2', <String, dynamic>{'title': title}));
+
+    testWidgets('does not come for changes that are through in a moment',
+        (WidgetTester tester) async {
+      await openWith(tester, const Duration(milliseconds: 300));
+      for (int i = 0; i < 12; i++) {
+        change(tester, 'Bank $i');
+      }
+      for (int i = 0; i < 80; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(line, findsNothing, reason: 'after ${(i + 1) * 50} ms');
+      }
+      expect(sent.where((String url) => url.endsWith('/tasks/t2')), hasLength(12));
+    });
+
+    testWidgets('comes for one that takes long, and goes with it', (WidgetTester tester) async {
+      await openWith(tester, const Duration(seconds: 4));
+      change(tester, 'Call the bank');
+      await tester.pump(const Duration(milliseconds: 20)); // a frame, as on a phone
+      await tester.pump(const Duration(milliseconds: 1900));
+      expect(line, findsNothing);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Sending 1 change…'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(line, findsNothing);
+    });
+
+    testWidgets('comes at once when there is no signal, and moves nothing that can be tapped',
+        (WidgetTester tester) async {
+      await openWith(tester, null);
+      List<Offset> places() => <Offset>[
+            tester.getTopLeft(find.byType(AppBar).first),
+            tester.getCenter(find.text('Water the plants')),
+            tester.getCenter(find.text('Habits').last),
+          ];
+      final List<Offset> before = places();
+      change(tester, 'Call the bank');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Offline — 1 change waiting'), findsOneWidget);
+      expect(places(), before);
+    });
   });
 
   testWidgets('finishes a focus session from the last run, whatever screen is open',

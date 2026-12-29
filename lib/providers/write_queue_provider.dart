@@ -123,6 +123,17 @@ final queueFlusherProvider = Provider<QueueFlusher>((ref) {
 final unsentCountProvider = Provider<int>((ref) =>
     ref.watch(pendingOpsProvider).length + ref.watch(deadOpsProvider).length);
 
+/// Whether the change whose turn it is has been waiting for a while. Most are through in
+/// a moment, and a line that flashes up for each of them only draws the eye.
+final slowToSendProvider = Provider<bool>((ref) {
+  final String? next = ref.watch(
+      pendingOpsProvider.select((List<QueuedOp> ops) => ops.firstOrNull?.id));
+  if (next == null) return false;
+  final Timer timer = Timer(const Duration(seconds: 2), () => ref.state = true);
+  ref.onDispose(timer.cancel);
+  return false;
+});
+
 final failedCountProvider =
     Provider<int>((ref) => ref.watch(deadOpsProvider).length);
 

@@ -196,12 +196,16 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     // Stale reads and unsent writes are different problems and get different
     // wording. Showing only the read banner while writes pile up unsent would be
     // the more dangerous silence of the two.
-    final showBanner = servingCache || unsent > 0;
+    final queueState = ref.watch(queueStateProvider);
+    final held =
+        queueState == FlushState.pausedOffline || queueState == FlushState.pausedAuth;
+    final showBanner = servingCache ||
+        failed > 0 ||
+        unsent > 0 && (held || ref.watch(slowToSendProvider));
     // "Sending" is only true while the flusher is actually running. Switching on
     // airplane mode without changing tabs leaves servingCache false (nothing has
     // tried a cached read yet), so the old wording announced that writes were
     // going out at the exact moment nothing could.
-    final queueState = ref.watch(queueStateProvider);
     final waiting = queueState != FlushState.running;
     final bannerText = failed > 0
         ? tr.count(failed, "1 change couldn't be saved", "{n} changes couldn't be saved")
@@ -217,13 +221,16 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     return Scaffold(
       body: Column(
         children: [
+          Expanded(child: IndexedStack(index: index, children: _screens)),
+          // Below the screen. It comes and goes with the signal, and above it moved
+          // everything from under the finger of whoever was about to tap.
           if (showBanner)
             Material(
               color: failed > 0
                   ? Theme.of(context).colorScheme.errorContainer
                   : Theme.of(context).colorScheme.secondaryContainer,
               child: SafeArea(
-                bottom: false,
+                top: false,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   child: Row(
@@ -256,15 +263,6 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
                 ),
               ),
             ),
-          Expanded(
-            child: Builder(
-              builder: (context) => MediaQuery.removePadding(
-                context: context,
-                removeTop: showBanner, // which has made room for the status bar already
-                child: IndexedStack(index: index, children: _screens),
-              ),
-            ),
-          ),
         ],
       ),
       bottomNavigationBar: MediaQuery.withClampedTextScaling(

@@ -15,6 +15,7 @@ import 'package:focusflow_mobile/providers/filter_provider.dart';
 import 'package:focusflow_mobile/providers/lists_provider.dart';
 import 'package:focusflow_mobile/providers/tags_provider.dart';
 import 'package:focusflow_mobile/providers/tasks_provider.dart';
+import 'package:focusflow_mobile/providers/today_provider.dart';
 import 'package:focusflow_mobile/providers/write_queue_provider.dart';
 
 /// Save takes what is on the screen — including a tag that was typed but never
@@ -87,6 +88,7 @@ void main() {
     List<TaskList> lists = const <TaskList>[],
     List<Goal> goals = const <Goal>[],
     Widget? home,
+    DateTime? now,
   }) async {
     saved = <Map<String, dynamic>>[];
     queue = _Queue();
@@ -99,6 +101,7 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: <Override>[
         queueFlusherProvider.overrideWithValue(queue),
+        if (now != null) clockProvider.overrideWithValue(() => now),
         tasksControllerProvider.overrideWith((Ref ref) => _RecordingTasks(ref, saved)),
         tagsControllerProvider.overrideWith((Ref ref) => _NoTags(ref)),
         listsControllerProvider.overrideWith((Ref ref) => _Lists(ref, lists)),
@@ -526,5 +529,46 @@ void main() {
     // Save must not be refused for something that is nowhere to be seen.
     expect(tester.widget<TextField>(every).controller!.text, '0');
     expect(find.text('1 to 99'), findsOneWidget);
+  });
+
+  group('the time of a new reminder', () {
+    Future<TimeOfDay> offered(WidgetTester tester, DateTime now, {String? due}) async {
+      await open(
+        tester,
+        now: now,
+        task: Task.fromJson(<String, dynamic>{'id': 't1', 'title': 'Water the plants', 'dueDate': due}),
+      );
+      await tester.tap(find.text('Add reminder'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      return tester.widget<TimePickerDialog>(find.byType(TimePickerDialog)).initialTime;
+    }
+
+    testWidgets('is still to come when it is for today', (WidgetTester tester) async {
+      expect(await offered(tester, DateTime(2026, 12, 28, 17, 53)), const TimeOfDay(hour: 18, minute: 0));
+    });
+
+    testWidgets('and late in the evening too', (WidgetTester tester) async {
+      expect(await offered(tester, DateTime(2026, 12, 28, 23, 10)), const TimeOfDay(hour: 23, minute: 59));
+    });
+
+    testWidgets('is in the morning of another day', (WidgetTester tester) async {
+      expect(await offered(tester, DateTime(2026, 12, 28, 17, 53), due: '2027-01-04'),
+          const TimeOfDay(hour: 9, minute: 0));
+    });
+
+    testWidgets('that is there already is not added again', (WidgetTester tester) async {
+      await offered(tester, DateTime(2026, 12, 28, 17, 53));
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add reminder'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dec 28, 6:00 PM'), findsOneWidget);
+    });
   });
 }

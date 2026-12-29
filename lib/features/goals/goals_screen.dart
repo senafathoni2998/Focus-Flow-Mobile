@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,6 +11,9 @@ import '../../providers/filter_provider.dart';
 import '../../providers/goals_provider.dart';
 import '../../providers/today_provider.dart';
 import '../../widgets/common.dart';
+import '../../widgets/look_fields.dart';
+import '../../widgets/unsaved_guard.dart';
+import '../tasks/task_actions.dart';
 import '../../core/l10n.dart';
 
 class GoalsScreen extends ConsumerWidget {
@@ -90,8 +94,10 @@ class _GoalCard extends ConsumerWidget {
     final p = goal.progress;
     final GoalPace? pace = p.pace;
     final DateTime? target = goal.targetDate;
-    final int? daysLeft =
-        target == null ? null : Dates.daysBetween(ref.watch(todayProvider), target);
+    // Of no more use once it is there, as on the web.
+    final int? daysLeft = target == null || p.isAchieved || goal.status == 'achieved'
+        ? null
+        : Dates.daysBetween(ref.watch(todayProvider), target);
     final ctrl = ref.read(goalsControllerProvider.notifier);
 
     Future<void> run(Future<SubmitOutcome> Function() f) async {
@@ -114,9 +120,9 @@ class _GoalCard extends ConsumerWidget {
             {'done': goal.taskCompleted ?? 0, 'total': goal.taskTotal ?? 0});
       }
       if (goal.isNumeric) {
-        return '${_fmt(goal.currentValue)} / ${_fmt(goal.targetValue ?? 0)} ${goal.unit ?? ''}';
+        return '${tr.number(goal.currentValue)} / ${tr.number(goal.targetValue ?? 0)} ${goal.unit ?? ''}';
       }
-      return '${goal.manualProgress}%';
+      return ''; // the percentage is all there is
     }
 
     return SoftCard(
@@ -198,7 +204,7 @@ class _GoalCard extends ConsumerWidget {
                   _deadline(daysLeft),
                   style: TextStyle(
                     fontSize: 12,
-                    color: daysLeft < 0 && !p.isAchieved ? scheme.error : scheme.onSurfaceVariant,
+                    color: daysLeft < 0 ? scheme.error : scheme.onSurfaceVariant,
                   ),
                 ),
             ],
@@ -252,8 +258,6 @@ class _GoalCard extends ConsumerWidget {
     if (days == 0) return tr('Due today');
     return tr('{n}d left', {'n': days});
   }
-
-  String _fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
 }
 
 /// Create / edit a goal.
@@ -278,6 +282,15 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
   DateTime? _targetDate;
   bool _saving = false;
 
+  late final List<TextEditingController> _typed = [_title, _desc, _target, _unit];
+
+  /// All that is entered here, now and when the form was opened.
+  List<Object?> _entered() => [
+        ..._typed.map((TextEditingController field) => field.text),
+        _icon, _color, _progressType, _manualProgress, _targetDate, //
+      ];
+  late final List<Object?> _atFirst;
+
   bool get _isEdit => widget.goal != null;
 
   @override
@@ -293,6 +306,7 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
     _progressType = g?.progressType ?? 'manual';
     _manualProgress = g?.manualProgress ?? 0;
     _targetDate = g?.targetDate;
+    _atFirst = _entered();
   }
 
   @override
@@ -366,34 +380,39 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
         title: tr('Delete goal?'), message: tr('Linked tasks are kept.'));
     if (!ok) return;
     try {
-      await ref.read(goalsControllerProvider.notifier).delete(widget.goal!.id);
-      if (mounted) Navigator.of(context).pop();
+      final SubmitOutcome outcome =
+          await ref.read(goalsControllerProvider.notifier).delete(widget.goal!.id);
+      if (mounted) {
+        if (outcome == SubmitOutcome.deferred) showOfflineSaved(context);
+        Navigator.of(context).pop();
+      }
     } catch (e) {
       if (mounted) showError(context, e);
     }
   }
 
+  bool _unsaved() => !_saving && !listEquals(_entered(), _atFirst);
+
+  /// No question about the archive: the snack bar can take it back, and so can the
+  /// archive itself. What was typed would not come back.
   Future<void> _archive() async {
-    // Archiving hides the goal from every mobile screen (getGoals filters
-    // status != 'archived') and the app ships no archived view, so from the phone
-    // this is effectively irreversible — it deserves the same confirm the adjacent
-    // Delete button already has.
-    final ok = await confirmDialog(
-      context,
-      title: tr('Archive goal?'),
-      message: tr('It will be hidden from your goals list. You can restore it from the web app.'),
-    );
-    if (!ok) return;
-    try {
-      await ref.read(goalsControllerProvider.notifier).setStatus(widget.goal!.id, 'archived');
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) showError(context, e);
-    }
+    if (_unsaved() && !await askToDiscard(context)) return;
+    if (!mounted) return;
+    final GoalsController goals = ref.read(goalsControllerProvider.notifier);
+    final Goal goal = widget.goal!;
+    announceArchived(context, goal.title, goals.setStatus(goal.id, 'archived'),
+        () => goals.setStatus(goal.id, goal.status));
+    Navigator.of(context).pop();
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UnsavedGuard(
+        typed: _typed,
+        unsaved: _unsaved,
+        child: _form(context),
+      );
+
+  Widget _form(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: Text(tr(_isEdit ? 'Edit goal' : 'New goal')),
@@ -407,11 +426,7 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
         children: [
-          TextField(
-            controller: _title,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(labelText: tr('Goal title')),
-          ),
+          LineField(controller: _title, decoration: InputDecoration(labelText: tr('Goal title'))),
           const SizedBox(height: 12),
           TextField(
             controller: _desc,
@@ -420,45 +435,16 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
             decoration: InputDecoration(labelText: tr('Notes')),
           ),
           const SizedBox(height: 20),
-          _label(tr('Icon')),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: kIconChoices.map((e) {
-              final sel = _icon == e;
-              return GestureDetector(
-                onTap: () => setState(() => _icon = e),
-                child: CircleAvatar(
-                  backgroundColor: sel
-                      ? Theme.of(context).colorScheme.primaryContainer
-                      : Theme.of(context).colorScheme.surfaceContainerHighest,
-                  child: Text(e, style: const TextStyle(fontSize: 18)),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 20),
-          _label(tr('Color')),
-          Wrap(
-            spacing: 10,
-            children: kSemanticColors.map((c) {
-              final sel = _color == c;
-              return GestureDetector(
-                onTap: () => setState(() => _color = c),
-                child: CircleAvatar(
-                  radius: 18,
-                  backgroundColor: semanticColor(c),
-                  child: sel ? const Icon(Icons.check, color: Colors.white, size: 18) : null,
-                ),
-              );
-            }).toList(),
+          LookFields(
+            icon: _icon,
+            color: _color,
+            onIcon: (String icon) => setState(() => _icon = icon),
+            onColor: (String color) => setState(() => _color = color),
           ),
           const SizedBox(height: 20),
           _label(tr('Track progress by')),
-          DropdownButtonFormField<String>(
-            initialValue: _progressType,
-            decoration: const InputDecoration(),
-            isExpanded: true, // or a long one runs off the screen
+          ChoiceField<String>(
+            value: _progressType,
             items: [
               DropdownMenuItem(value: 'manual', child: Text(tr('Manual percentage'))),
               DropdownMenuItem(value: 'numeric', child: Text(tr('A number (e.g. 10 books)'))),
@@ -525,7 +511,11 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
                 ),
               ),
               if (_targetDate != null)
-                IconButton(onPressed: () => setState(() => _targetDate = null), icon: const Icon(Icons.clear)),
+                IconButton(
+                  tooltip: tr('Clear deadline'),
+                  onPressed: () => setState(() => _targetDate = null),
+                  icon: const Icon(Icons.clear),
+                ),
             ],
           ),
         ],

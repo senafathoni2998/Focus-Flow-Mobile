@@ -202,6 +202,12 @@ class AppTheme {
                 ? scheme.primary
                 : scheme.outlineVariant)),
       ),
+      // Two lines of text would touch the border.
+      segmentedButtonTheme: const SegmentedButtonThemeData(
+        style: ButtonStyle(
+          padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(EdgeInsets.all(8)),
+        ),
+      ),
       listTileTheme: const ListTileThemeData(minVerticalPadding: 10),
     );
   }

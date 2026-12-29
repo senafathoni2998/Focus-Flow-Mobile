@@ -26,6 +26,23 @@ void main() {
     expect(rules, contains('@com.google.gson.annotations.SerializedName <fields>;'));
   });
 
+  test('Android answers everything that is asked over a channel', () {
+    final String kotlin =
+        File('android/app/src/main/kotlin/com/focusflow/mobile/MainActivity.kt').readAsStringSync();
+    final RegExp channel = RegExp(r"MethodChannel\('([^']+)'\)");
+    final RegExp call = RegExp(r"invokeMethod(?:<[^>]*>)?\(\s*'([^']+)'");
+    int channels = 0;
+    for (final File file in Directory('lib').listSync(recursive: true).whereType<File>()) {
+      if (!file.path.endsWith('.dart')) continue;
+      final String dart = file.readAsStringSync();
+      for (final RegExpMatch m in <RegExpMatch>[...channel.allMatches(dart), ...call.allMatches(dart)]) {
+        expect(kotlin, contains('"${m[1]}"'), reason: file.path);
+      }
+      channels += channel.allMatches(dart).length;
+    }
+    expect(channels, 3); // or the pattern has gone blind
+  });
+
   // Android draws it, and knows neither the theme of the app nor its texts.
   group('the home-screen widget', () {
     String res(String path) => File('android/app/src/main/res/$path').readAsStringSync();

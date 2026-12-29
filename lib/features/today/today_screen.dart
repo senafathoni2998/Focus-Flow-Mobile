@@ -18,6 +18,7 @@ import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
 import '../../widgets/focus_today.dart';
 import '../search/search_screen.dart';
+import '../focus/focus_button.dart';
 import '../shell/shell_page.dart';
 import '../tasks/quick_add_sheet.dart';
 import '../tasks/task_actions.dart';
@@ -47,7 +48,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       context,
       asOne(<TaskChange>[for (final Task t in overdue) tasks.move(t.id, today)]),
       overdue.length == 1
-          ? tr('Moved "{title}" to today', {'title': overdue.single.title})
+          ? tr('Moved "{title}" to today', {'title': named(overdue.single.title)})
           : tr('Moved {n} tasks to today', {'n': overdue.length}),
     ));
   }
@@ -97,11 +98,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         title: Text(tr.day(today)),
         actions: [
           SearchScreen.button(context),
-          IconButton(
-            tooltip: tr('Focus timer'),
-            icon: const Icon(Icons.timer_outlined),
-            onPressed: () => ShellPage.open(context, MorePage.focus),
-          ),
+          const FocusButton(),
         ],
       ),
       floatingActionButton: FloatingActionButton(

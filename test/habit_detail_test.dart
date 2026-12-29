@@ -45,6 +45,14 @@ class _Habits extends HabitsController {
     await drop(id);
     return SubmitOutcome.sent;
   }
+
+  /// It is written down first, so the habit is still there for a moment.
+  @override
+  Future<SubmitOutcome> archive(String id) async {
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await drop(id);
+    return SubmitOutcome.sent;
+  }
 }
 
 Habit habit({
@@ -281,5 +289,18 @@ void main() {
     await tester.scrollUntilVisible(find.byTooltip('More'), 200,
         scrollable: find.byType(Scrollable).last);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('archiving it goes back to the habits, where it can be undone',
+      (WidgetTester tester) async {
+    await show(tester, habit());
+    await openRead(tester);
+    await tester.tap(find.byTooltip('Edit habit'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Archive'));
+    await tester.pumpAndSettle();
+    expect(find.text('Habit not found'), findsNothing);
+    expect(find.byTooltip('New habit'), findsOneWidget);
+    expect(find.text('Undo'), findsOneWidget);
   });
 }

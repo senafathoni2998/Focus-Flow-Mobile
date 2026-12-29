@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/l10n.dart';
 import '../core/theme.dart';
@@ -23,6 +24,21 @@ void showInfo(BuildContext context, String message) {
     ..showSnackBar(
       SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
     );
+}
+
+final RegExp _inWord = RegExp(r'[\p{L}\p{N}]', unicode: true);
+
+/// [title] as a message names it: enough to know which one it is.
+String named(String title) {
+  const int most = 32;
+  final Characters all = title.characters;
+  if (all.length <= most) return title;
+  String start = all.take(most - 1).string;
+  if (_inWord.hasMatch(all.elementAt(most - 1))) {
+    final int space = start.lastIndexOf(' ');
+    if (space > most / 2) start = start.substring(0, space);
+  }
+  return '${start.trimRight()}…';
 }
 
 class LoadingCenter extends StatelessWidget {
@@ -88,6 +104,72 @@ class EmptyState extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A field for one line of text, as a title is, that shows the whole of it on as many
+/// lines as that takes.
+class LineField extends StatelessWidget {
+  const LineField({
+    super.key,
+    required this.controller,
+    required this.decoration,
+    this.autofocus = false,
+    this.onChanged,
+    this.onEditingComplete,
+  });
+
+  final TextEditingController controller;
+  final InputDecoration decoration;
+  final bool autofocus;
+  final ValueChanged<String>? onChanged;
+  final VoidCallback? onEditingComplete;
+
+  @override
+  Widget build(BuildContext context) => TextField(
+        controller: controller,
+        decoration: decoration,
+        autofocus: autofocus,
+        onChanged: onChanged,
+        onEditingComplete: onEditingComplete,
+        textCapitalization: TextCapitalization.sentences,
+        maxLines: null,
+        // Or the keyboard has a key for the next line where "done" should be.
+        keyboardType: TextInputType.text,
+        textInputAction: TextInputAction.done,
+        inputFormatters: [FilteringTextInputFormatter.deny('\n', replacementString: ' ')],
+      );
+}
+
+/// A list to choose one from, as high as its text needs. By itself it would be as high as
+/// a line that has grown as much as its letters. From version 14 on, Android makes large
+/// text grow less than small, and the letters were cut off at the bottom.
+class ChoiceField<T> extends StatelessWidget {
+  const ChoiceField({
+    super.key,
+    required this.value,
+    required this.items,
+    required this.onChanged,
+    this.label,
+  });
+
+  final T value;
+  final List<DropdownMenuItem<T>> items;
+  final ValueChanged<T?>? onChanged;
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) => DropdownButtonFormField<T>(
+        initialValue: value,
+        isExpanded: true, // or a long one pushes the arrow off the screen
+        isDense: false,
+        decoration: InputDecoration(
+          labelText: label,
+          // An item has room above and below by itself.
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+        ),
+        items: items,
+        onChanged: onChanged,
+      );
 }
 
 /// A rounded surface "card" without depending on the (version-fragile) global

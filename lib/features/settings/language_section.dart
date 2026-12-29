@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/l10n.dart';
+import '../../widgets/common.dart';
 import '../../providers/language_provider.dart';
 
 /// The language of the app. The names of the two are each in their own, so that
@@ -13,10 +14,9 @@ class LanguageSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      child: DropdownButtonFormField<LanguageChoice>(
-        initialValue: ref.watch(languageProvider),
-        isExpanded: true,
-        decoration: InputDecoration(labelText: tr('Language')),
+      child: ChoiceField<LanguageChoice>(
+        value: ref.watch(languageProvider),
+        label: tr('Language'),
         items: [
           DropdownMenuItem(value: LanguageChoice.phone, child: Text(tr('Like this phone'))),
           const DropdownMenuItem(value: LanguageChoice.en, child: Text('English')),

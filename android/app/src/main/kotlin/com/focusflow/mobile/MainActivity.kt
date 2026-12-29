@@ -89,6 +89,19 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        // Settings says which version is installed.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "focusflow/app")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "version" -> {
+                        val app = packageManager.getPackageInfo(packageName, 0)
+                        @Suppress("DEPRECATION") // the long one needs Android 9
+                        result.success("${app.versionName} (${app.versionCode})")
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
         // The launch intent exists before Dart starts, so stash it now.
         if (!openedAgain) pendingSharedText = extractSharedText(intent)
     }

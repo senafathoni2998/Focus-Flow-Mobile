@@ -46,6 +46,38 @@ import 'package:focusflow_mobile/providers/tasks_provider.dart';
 import 'package:focusflow_mobile/providers/today_provider.dart';
 import 'package:focusflow_mobile/providers/write_queue_provider.dart';
 
+/// Large text as Android has it from version 14: small letters grow more than those
+/// that are large already. The tables are Android's own.
+class _Android extends TextScaler {
+  const _Android(this.percent);
+  final int percent;
+
+  static const List<double> _from = <double>[8, 10, 12, 14, 18, 20, 24, 30, 100];
+  static const Map<int, List<double>> _to = <int, List<double>>{
+    150: <double>[12, 15, 18, 22, 24, 26, 28, 30, 100],
+    200: <double>[16, 20, 24, 26, 30, 34, 36, 38, 100],
+  };
+
+  @override
+  double scale(double fontSize) {
+    final List<double> to = _to[percent]!;
+    if (fontSize <= _from.first) return fontSize * to.first / _from.first;
+    for (int i = 1; i < _from.length; i++) {
+      if (fontSize > _from[i]) continue;
+      final double part = (fontSize - _from[i - 1]) / (_from[i] - _from[i - 1]);
+      return to[i - 1] + part * (to[i] - to[i - 1]);
+    }
+    return fontSize;
+  }
+
+  @override
+  double get textScaleFactor => percent / 100;
+  @override
+  bool operator ==(Object other) => other is _Android && other.percent == percent;
+  @override
+  int get hashCode => percent;
+}
+
 /// Indonesian is longer than English. Every screen, on small phones, with large text.
 
 class _Tasks extends TasksController {
@@ -224,7 +256,8 @@ void main() {
   });
   tearDown(() => L10n.choice = LanguageChoice.phone);
 
-  Future<void> show(WidgetTester tester, Widget home, Size size, double scale) async {
+  Future<void> show(WidgetTester tester, Widget home, Size size, double scale,
+      {TextScaler? scaler}) async {
     tester.view
       ..physicalSize = size
       ..devicePixelRatio = 1;
@@ -262,7 +295,7 @@ void main() {
         localizationsDelegates: kAppLocalizations,
         theme: AppTheme.light(),
         builder: (BuildContext context, Widget? screen) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+          data: MediaQuery.of(context).copyWith(textScaler: scaler ?? TextScaler.linear(scale)),
           child: screen!,
         ),
         home: home,
@@ -411,5 +444,47 @@ void main() {
         expect(wrong, isEmpty);
       });
     }
+  }
+
+  testWidgets('settings name the version that is installed', (WidgetTester tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('focusflow/app'), (_) async => '1.1.0 (5)');
+    await show(tester, const SettingsScreen(), const Size(600, 4000), 1);
+    expect(find.textContaining('Versi 1.1.0 (5)'), findsOneWidget);
+  });
+
+  // Without one, a screen reader only says "button".
+  testWidgets('everything to be touched has a name, on every page', (WidgetTester tester) async {
+    final List<String> nameless = <String>[];
+    for (final MapEntry<String, Widget> screen in screens.entries) {
+      await show(tester, screen.value, const Size(600, 4000), 1);
+      final Evaluation found = await labeledTapTargetGuideline.evaluate(tester);
+      if (!found.passed) nameless.add('${screen.key}: ${found.reason}');
+    }
+    expect(nameless, isEmpty);
+  });
+
+  for (final int percent in <int>[150, 200]) {
+    testWidgets('no line is cut off at $percent percent, on any page', (WidgetTester tester) async {
+      final List<String> cut = <String>[];
+      final (List<String> _, void Function() done) = watch(() => ''); // the test above has those
+      try {
+        for (final MapEntry<String, Widget> screen in screens.entries) {
+          await show(tester, screen.value, const Size(360, 6000), 1, scaler: _Android(percent));
+          for (final Element e in find.byType(RichText).evaluate()) {
+            final RenderParagraph text = e.renderObject! as RenderParagraph;
+            if (!text.hasSize || text.size.isEmpty) continue;
+            final double needs = text.getMaxIntrinsicHeight(text.size.width);
+            if (needs > text.size.height + 0.5) {
+              cut.add('${screen.key}: "${text.text.toPlainText()}" is ${text.size.height} high '
+                  'and needs $needs');
+            }
+          }
+        }
+      } finally {
+        done();
+      }
+      expect(cut, isEmpty);
+    });
   }
 }

@@ -9,6 +9,7 @@ import 'package:focusflow_mobile/core/offline/queue_flusher.dart';
 import 'package:focusflow_mobile/core/offline/queue_op.dart';
 import 'package:focusflow_mobile/core/offline/task_overlay.dart';
 import 'package:focusflow_mobile/core/theme.dart';
+import 'package:focusflow_mobile/features/focus/focus_screen.dart';
 import 'package:focusflow_mobile/features/habits/habit_detail_screen.dart';
 import 'package:focusflow_mobile/features/more/more_screen.dart';
 import 'package:focusflow_mobile/features/settings/day_hours_section.dart';
@@ -141,6 +142,12 @@ class _Queue implements QueueFlusher {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+class _Focus extends FocusController {
+  _Focus(super.ref, FocusState at) {
+    state = at;
+  }
+}
+
 class _Dashboard extends StateNotifier<AsyncValue<DashboardSummary>> implements DashboardController {
   _Dashboard()
       : super(AsyncValue<DashboardSummary>.data(DashboardSummary.fromJson(
@@ -198,6 +205,7 @@ void main() {
     double textScale = 1,
     bool dark = false,
     Map<String, PendingState> waiting = const <String, PendingState>{},
+    FocusState? focus,
   }) async {
     tester.view
       ..physicalSize = size
@@ -218,6 +226,7 @@ void main() {
         queueFlusherProvider.overrideWithValue(_Queue()),
         recentSessionsProvider.overrideWith((Ref ref) => <FocusSession>[]),
         ringsOnTimeProvider.overrideWith((Ref ref) => true),
+        if (focus != null) focusControllerProvider.overrideWith((Ref ref) => _Focus(ref, focus)),
         pendingOpsProvider.overrideWith((Ref ref) => const <QueuedOp>[]),
         deadOpsProvider.overrideWith((Ref ref) => const <QueuedOp>[]),
         queueIdMapProvider.overrideWith((Ref ref) => const <String, String>{}),
@@ -518,6 +527,115 @@ void main() {
     for (final MorePage page in MorePage.values) {
       await tap(tester, find.widgetWithText(ListTile, page.label));
       await check(page.label);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+  });
+
+  group('the back button', () {
+    /// Whether the app has told Android that it has a use for it. If not, Android 16
+    /// and later close the app without asking.
+    late bool ours;
+    late bool left;
+
+    Future<void> open(WidgetTester tester, String tab) async {
+      ours = left = false;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final TestDefaultBinaryMessenger android = tester.binding.defaultBinaryMessenger;
+      android.setMockMethodCallHandler(SystemChannels.platform, (MethodCall call) async {
+        if (call.method == 'SystemNavigator.setFrameworkHandlesBack') ours = call.arguments as bool;
+        if (call.method == 'SystemNavigator.pop') left = true;
+        return null;
+      });
+      addTearDown(() => android.setMockMethodCallHandler(SystemChannels.platform, null));
+      await show(tester, home: const HomeShell());
+      await tap(tester, find.widgetWithText(NavigationDestination, tab));
+    }
+
+    Future<void> back(WidgetTester tester) async {
+      if (!ours) {
+        left = true;
+        return;
+      }
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    ShellTab tab() => app.read(shellTabProvider);
+
+    for (final String name in <String>['Upcoming', 'Tasks', 'Habits', 'More']) {
+      testWidgets('goes from $name to Today, and from there out', (WidgetTester tester) async {
+        await open(tester, name);
+        await back(tester);
+        expect((tab(), left), (ShellTab.today, false));
+        await back(tester);
+        expect(left, isTrue);
+      });
+    }
+
+    testWidgets('closes the drawer first', (WidgetTester tester) async {
+      await open(tester, 'Tasks');
+      await tap(tester, find.byTooltip('Open navigation menu'));
+      expect(find.byType(Drawer), findsOneWidget);
+      await back(tester);
+      expect(find.byType(Drawer), findsNothing);
+      expect((tab(), left), (ShellTab.tasks, false));
+    });
+
+    testWidgets('ends the filter first', (WidgetTester tester) async {
+      await open(tester, 'Tasks');
+      await tap(tester, find.byTooltip('More options'));
+      await tap(tester, find.text('Filter this view'));
+      await tester.enterText(find.byType(TextField), 'rent');
+      expect(app.read(taskFilterProvider).search, 'rent');
+      await back(tester);
+      expect(find.byType(TextField), findsNothing);
+      expect(app.read(taskFilterProvider).search, '');
+      expect((tab(), left), (ShellTab.tasks, false));
+    });
+
+    testWidgets('leaves a filter alone that is on another tab', (WidgetTester tester) async {
+      await open(tester, 'Tasks');
+      await tap(tester, find.byTooltip('More options'));
+      await tap(tester, find.text('Filter this view'));
+      await tester.enterText(find.byType(TextField), 'rent');
+      await tap(tester, find.widgetWithText(NavigationDestination, 'Habits'));
+      await back(tester);
+      expect((tab(), left), (ShellTab.today, false));
+      expect(app.read(taskFilterProvider).search, 'rent');
+    });
+
+    testWidgets('goes from a page to the tab it was opened on', (WidgetTester tester) async {
+      await open(tester, 'More');
+      await tap(tester, find.widgetWithText(ListTile, 'Goals'));
+      await back(tester);
+      expect(find.byType(ShellPage), findsNothing);
+      expect((tab(), left), (ShellTab.more, false));
+      await back(tester);
+      expect((tab(), left), (ShellTab.today, false));
+    });
+  });
+
+  testWidgets('the drawer does not wait behind another tab', (WidgetTester tester) async {
+    await show(tester, home: const HomeShell());
+    await tap(tester, find.widgetWithText(NavigationDestination, 'Tasks'));
+    await tap(tester, find.byTooltip('Open navigation menu'));
+    // The bar below is not covered by it.
+    await tap(tester, find.widgetWithText(NavigationDestination, 'Habits'));
+    await tap(tester, find.widgetWithText(NavigationDestination, 'Tasks'));
+    expect(find.byType(Drawer), findsNothing);
+  });
+
+  testWidgets('a focus session is seen on Today and among the tasks', (WidgetTester tester) async {
+    await show(tester,
+        home: const HomeShell(),
+        focus: const FocusState(
+            phase: FocusPhase.running, remaining: Duration(minutes: 24, seconds: 28)));
+    for (final String tab in <String>['Today', 'Tasks']) {
+      await tap(tester, find.widgetWithText(NavigationDestination, tab));
+      expect(find.text('24:28'), findsOneWidget, reason: tab);
+      await tap(tester, find.text('24:28'));
+      expect(find.byType(FocusScreen), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
     }

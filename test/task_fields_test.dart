@@ -239,6 +239,59 @@ void main() {
     expect(tasks.saved.single['startDate'], '');
   });
 
+  group('the time estimate', () {
+    final Finder minutes = field('Time estimate (min)');
+    String shown(WidgetTester tester) => tester.widget<TextField>(minutes).controller!.text;
+
+    testWidgets('is there, and is not sent when it was not changed', (WidgetTester tester) async {
+      await edit(tester, task(<String, dynamic>{'timeEstimateMin': 45}));
+      expect(shown(tester), '45');
+      await save(tester);
+      expect(tasks.saved.single, isNot(contains('timeEstimateMin')));
+    });
+
+    for (final (String typed, int? sent) in <(String, int?)>[('90', 90), ('', null), ('0', null)]) {
+      testWidgets('is sent as $sent for "$typed"', (WidgetTester tester) async {
+        await edit(tester, task(<String, dynamic>{'timeEstimateMin': 45}));
+        await tester.enterText(minutes, typed);
+        await save(tester);
+        expect(tasks.saved.single, containsPair('timeEstimateMin', sent));
+      });
+    }
+
+    for (final (String typed, Matcher sent) in <(String, Matcher)>[
+      ('30', containsPair('timeEstimateMin', 30)),
+      ('', isNot(contains('timeEstimateMin'))),
+      ('0', isNot(contains('timeEstimateMin'))),
+    ]) {
+      testWidgets('of a new task goes along when there is one ("$typed")',
+          (WidgetTester tester) async {
+        await edit(tester, null);
+        await tester.enterText(minutes, typed);
+        await save(tester, made: true);
+        expect(tasks.saved.single, sent);
+      });
+
+      testWidgets('that quick add has read can be changed to "$typed"',
+          (WidgetTester tester) async {
+        await show(
+            tester,
+            const TaskEditorScreen(
+                preset: <String, dynamic>{'title': 'Water plants', 'timeEstimateMin': 20}));
+        expect(shown(tester), '20');
+        await tester.enterText(minutes, typed);
+        await save(tester, made: true);
+        expect(tasks.saved.single, sent);
+      });
+    }
+
+    testWidgets('takes nothing but figures, and not more than fit', (WidgetTester tester) async {
+      await edit(tester, null);
+      await tester.enterText(minutes, '-1h30 000');
+      expect(shown(tester), '1300');
+    });
+  });
+
   group('the list', () {
     List<Task> rows() => <Task>[
           task(<String, dynamic>{'id': 'a', 'title': 'Now'}),

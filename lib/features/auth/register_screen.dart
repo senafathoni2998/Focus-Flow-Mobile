@@ -94,6 +94,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                     labelText: tr('Password (min 6 chars)'),
                     prefixIcon: const Icon(Icons.lock_outline),
                     suffixIcon: IconButton(
+                      tooltip: tr(_obscure ? 'Show password' : 'Hide password'),
                       icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility),
                       onPressed: () => setState(() => _obscure = !_obscure),
                     ),

@@ -37,7 +37,7 @@ Future<void> toggleTask(BuildContext context, WidgetRef ref, Task task) async {
   final TasksController tasks = ref.read(tasksControllerProvider.notifier);
   if (!task.isTerminal) {
     return announceChange(
-        context, tasks.finish(task.id), tr('Finished "{title}"', {'title': task.title}));
+        context, tasks.finish(task.id), tr('Finished "{title}"', {'title': named(task.title)}));
   }
   try {
     final SubmitOutcome outcome = await tasks.update(task.id, {'status': 'todo'});
@@ -124,6 +124,19 @@ Future<void> announceChange(BuildContext context, TaskChange change, String said
   }
 }
 
+/// Put a habit or a goal in the archive, and say so. [away] is under way, and [back]
+/// brings it back.
+void announceArchived(BuildContext context, String name, Future<SubmitOutcome> away,
+        Future<SubmitOutcome> Function() back) =>
+    unawaited(announceChange(
+      context,
+      TaskChange(
+        away.then((SubmitOutcome o) => (outcome: o, recurred: false, canUndo: true)),
+        back,
+      ),
+      tr('Archived "{name}"', {'name': named(name)}),
+    ));
+
 /// A task card that can be swiped: right to finish, left to another day. Holding it
 /// offers the same and delete, as do its actions for a screen reader.
 class TaskRow extends ConsumerWidget {
@@ -157,11 +170,11 @@ class TaskRow extends ConsumerWidget {
 
   void _finish(BuildContext context, WidgetRef ref) => unawaited(announceChange(context,
       ref.read(tasksControllerProvider.notifier).finish(task.id),
-      tr('Finished "{title}"', {'title': task.title})));
+      tr('Finished "{title}"', {'title': named(task.title)})));
 
   void _delete(BuildContext context, WidgetRef ref) => unawaited(announceChange(context,
       ref.read(tasksControllerProvider.notifier).remove(task.id),
-      tr('Deleted "{title}"', {'title': task.title})));
+      tr('Deleted "{title}"', {'title': named(task.title)})));
 
   /// The days it can go to, and with [all] the rest of what can be done with it.
   Future<void> _menu(BuildContext context, WidgetRef ref, {required bool all}) async {
@@ -177,9 +190,9 @@ class TaskRow extends ConsumerWidget {
       context,
       ref.read(tasksControllerProvider.notifier).move(task.id, to),
       to == null
-          ? tr('Took the date off "{title}"', {'title': task.title})
+          ? tr('Took the date off "{title}"', {'title': named(task.title)})
           : tr('Moved "{title}" to {day}',
-              {'title': task.title, 'day': Dates.relativeDay(to, today)}),
+              {'title': named(task.title), 'day': Dates.relativeDay(to, today, inSentence: true)}),
     ));
   }
 

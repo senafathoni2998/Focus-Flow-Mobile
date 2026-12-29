@@ -185,6 +185,13 @@ class Translator {
     return said(text);
   }
 
+  /// "8" and "42.5" / "42,5": one decimal, if there is something in it.
+  String number(double value) {
+    final String said =
+        value == value.roundToDouble() ? '${value.toInt()}' : value.toStringAsFixed(1);
+    return isIndonesian ? said.replaceFirst('.', ',') : said;
+  }
+
   // ---- Days and times --------------------------------------------------------
 
   String _date(String english, String indonesian, DateTime d) =>

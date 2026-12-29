@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/offline/queue_flusher.dart';
+import '../../models/saved_filter.dart';
 import '../../models/task.dart';
 import '../../models/task_list.dart';
 import 'name_dialog.dart';
@@ -102,6 +103,7 @@ class TasksDrawer extends ConsumerWidget {
               onTap: () => _createList(context, ref),
             ),
             ListTile(
+              dense: true,
               leading: const Icon(Icons.auto_awesome_outlined),
               title: Text(tr('Assistant')),
               onTap: () {
@@ -137,18 +139,12 @@ class TasksDrawer extends ConsumerWidget {
                     // the whole reason the query is canonicalised server-side.
                     selected: filterMatchesQuery(filter, v.query),
                     onTap: () => setFilter(decodeFilter(v.query, base: filter)),
-                    onLongPress: () async {
-                      final ok = await confirmDialog(context,
-                          title: tr('Delete saved view'),
-                          message: tr('Delete "{name}"? Your tasks are not affected.',
-                              {'name': v.name}));
-                      if (!ok) return;
-                      try {
-                        await ref.read(savedFiltersControllerProvider.notifier).delete(v.id);
-                      } catch (e) {
-                        if (context.mounted) showError(context, e);
-                      }
-                    },
+                    trailing: IconButton(
+                      tooltip: tr('Delete saved view {name}', {'name': v.name}),
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      onPressed: () => _deleteView(context, ref, v),
+                    ),
+                    onLongPress: () => _deleteView(context, ref, v),
                   ),
               ],
             ),
@@ -245,6 +241,18 @@ class TasksDrawer extends ConsumerWidget {
       if (ref.read(taskFilterProvider).tagId == tag.id) {
         ref.read(taskFilterProvider.notifier).state = const TaskFilter();
       }
+    } catch (e) {
+      if (context.mounted) showError(context, e);
+    }
+  }
+
+  Future<void> _deleteView(BuildContext context, WidgetRef ref, SavedFilter v) async {
+    final ok = await confirmDialog(context,
+        title: tr('Delete saved view'),
+        message: tr('Delete "{name}"? Your tasks are not affected.', {'name': v.name}));
+    if (!ok) return;
+    try {
+      await ref.read(savedFiltersControllerProvider.notifier).delete(v.id);
     } catch (e) {
       if (context.mounted) showError(context, e);
     }

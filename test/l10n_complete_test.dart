@@ -48,6 +48,7 @@ const Map<String, List<String>> _tables = <String, List<String>>{
   'features/tasks/tasks_screen.dart': <String>['(TaskView view, String label, IconData icon) in const'],
   'features/tasks/task_actions.dart': <String>['item(_Choice.'],
   'features/settings/focus_settings_section.dart': <String>['_fields =', '_goal ='],
+  'widgets/look_fields.dart': <String>['_colours ='],
 };
 
 /// Files whose strings are not for the screen.

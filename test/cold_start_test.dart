@@ -545,9 +545,10 @@ void main() {
       testWidgets('a goal past its date stands out, unless it was achieved',
           (WidgetTester tester) async {
         await openGoalsAt(tester, DateTime(2026, 12, 27, 22));
+        // There are two of them, and nothing is late about the one that was achieved.
         expect(
           tester.widgetList<Text>(find.text('1d overdue')).map(colorOf),
-          <Color>[colors(tester).error, colors(tester).onSurfaceVariant],
+          <Color>[colors(tester).error],
         );
       });
     });

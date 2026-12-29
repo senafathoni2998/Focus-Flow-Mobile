@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/l10n.dart';
+import '../../widgets/common.dart';
 import '../../core/theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/dashboard_provider.dart';
 import '../../providers/session_provider.dart';
+import '../../providers/today_provider.dart';
 import '../../widgets/focus_today.dart';
 import '../../providers/filter_provider.dart';
 import 'spiral.dart';
@@ -32,12 +34,6 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
       ref.read(dashboardControllerProvider.notifier).refresh();
       ref.read(authControllerProvider.notifier).refreshUser();
     });
-  }
-
-  static String _mmss(Duration d) {
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return '$m:$s';
   }
 
   @override
@@ -97,7 +93,7 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-              _mmss(s.remaining),
+              s.left,
               style: const TextStyle(
                 fontSize: 46,
                 fontWeight: FontWeight.w600,
@@ -110,10 +106,9 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
           const SizedBox(height: 28),
 
           if (s.type == 'pomodoro')
-            DropdownButtonFormField<String?>(
-              initialValue: openTasks.any((t) => t.id == s.taskId) ? s.taskId : null,
-              isExpanded: true, // or a long title pushes the arrow off the screen
-              decoration: InputDecoration(labelText: tr('Working on (optional)')),
+            ChoiceField<String?>(
+              value: openTasks.any((t) => t.id == s.taskId) ? s.taskId : null,
+              label: tr('Working on (optional)'),
               items: [
                 DropdownMenuItem(value: null, child: Text(tr('Nothing in particular'))),
                 ...openTasks.map(
@@ -193,8 +188,14 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
                 error: (e, _) => Text(tr('Could not load recent sessions.'),
                     style: TextStyle(color: scheme.outline)),
                 data: (sessions) {
+                  // With today, as Overview counts them. What came is of 7 x 24 hours.
+                  final DateTime today = ref.watch(todayProvider);
+                  final DateTime from = DateTime(today.year, today.month, today.day - 6);
                   final done = sessions
-                      .where((x) => x.status == 'completed' && x.type == 'pomodoro')
+                      .where((x) =>
+                          x.status == 'completed' &&
+                          x.type == 'pomodoro' &&
+                          !x.startTime.isBefore(from))
                       .toList();
                   if (done.isEmpty) {
                     return Text(tr('No completed pomodoros yet.'),

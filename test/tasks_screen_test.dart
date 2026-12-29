@@ -12,6 +12,7 @@ import 'package:focusflow_mobile/models/task.dart';
 import 'package:focusflow_mobile/models/task_list.dart';
 import 'package:focusflow_mobile/providers/filter_provider.dart';
 import 'package:focusflow_mobile/providers/lists_provider.dart';
+import 'package:focusflow_mobile/providers/session_provider.dart';
 import 'package:focusflow_mobile/providers/tags_provider.dart';
 import 'package:focusflow_mobile/providers/tasks_provider.dart';
 
@@ -35,6 +36,12 @@ class _Tags extends TagsController {
   Future<void> load() async {}
 }
 
+class _Focus extends FocusController {
+  _Focus(super.ref, FocusState at) {
+    state = at;
+  }
+}
+
 void main() {
   late ProviderContainer app;
 
@@ -47,7 +54,7 @@ void main() {
         .load();
   });
 
-  Future<void> show(WidgetTester tester) async {
+  Future<void> show(WidgetTester tester, {FocusState focus = const FocusState()}) async {
     tester.view
       ..physicalSize = const Size(360, 800)
       ..devicePixelRatio = 1;
@@ -57,6 +64,7 @@ void main() {
         tasksControllerProvider.overrideWith((Ref ref) => _Tasks(ref)),
         listsControllerProvider.overrideWith((Ref ref) => _Lists(ref)),
         tagsControllerProvider.overrideWith((Ref ref) => _Tags(ref)),
+        focusControllerProvider.overrideWith((Ref ref) => _Focus(ref, focus)),
       ],
       child: MaterialApp(theme: AppTheme.light(), home: const TasksScreen()),
     ));
@@ -78,14 +86,22 @@ void main() {
     ('all', 'All Tasks'),
     ('nextMonth', 'Next Month'),
   ]) {
-    testWidgets('"$title" is whole on a small phone', (WidgetTester tester) async {
-      await show(tester);
-      app.read(taskFilterProvider.notifier).state = TaskFilter(horizon: horizon);
-      await tester.pumpAndSettle();
-      final RenderParagraph text = tester.renderObject<RenderParagraph>(
-          find.descendant(of: find.byType(AppBar), matching: find.text(title)));
-      expect(text.size.width, greaterThanOrEqualTo(text.getMaxIntrinsicWidth(double.infinity)));
-    });
+    for (final (String during, FocusState focus) in <(String, FocusState)>[
+      ('', const FocusState()),
+      (
+        ', also during a long focus session',
+        const FocusState(phase: FocusPhase.running, remaining: Duration(minutes: 239, seconds: 48)),
+      ),
+    ]) {
+      testWidgets('"$title" is whole on a small phone$during', (WidgetTester tester) async {
+        await show(tester, focus: focus);
+        app.read(taskFilterProvider.notifier).state = TaskFilter(horizon: horizon);
+        await tester.pumpAndSettle();
+        final RenderParagraph text = tester.renderObject<RenderParagraph>(
+            find.descendant(of: find.byType(AppBar), matching: find.text(title)));
+        expect(text.size.width, greaterThanOrEqualTo(text.getMaxIntrinsicWidth(double.infinity)));
+      });
+    }
   }
 
   testWidgets('search and the timer are one tap away', (WidgetTester tester) async {

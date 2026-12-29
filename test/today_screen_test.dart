@@ -9,6 +9,7 @@ import 'package:focusflow_mobile/core/offline/queue_flusher.dart';
 import 'package:focusflow_mobile/core/offline/queue_op.dart';
 import 'package:focusflow_mobile/core/offline/task_overlay.dart';
 import 'package:focusflow_mobile/core/theme.dart';
+import 'package:focusflow_mobile/features/focus/focus_screen.dart';
 import 'package:focusflow_mobile/features/habits/habit_detail_screen.dart';
 import 'package:focusflow_mobile/features/more/more_screen.dart';
 import 'package:focusflow_mobile/features/settings/day_hours_section.dart';
@@ -141,6 +142,12 @@ class _Queue implements QueueFlusher {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+class _Focus extends FocusController {
+  _Focus(super.ref, FocusState at) {
+    state = at;
+  }
+}
+
 class _Dashboard extends StateNotifier<AsyncValue<DashboardSummary>> implements DashboardController {
   _Dashboard()
       : super(AsyncValue<DashboardSummary>.data(DashboardSummary.fromJson(
@@ -198,6 +205,7 @@ void main() {
     double textScale = 1,
     bool dark = false,
     Map<String, PendingState> waiting = const <String, PendingState>{},
+    FocusState? focus,
   }) async {
     tester.view
       ..physicalSize = size
@@ -218,6 +226,7 @@ void main() {
         queueFlusherProvider.overrideWithValue(_Queue()),
         recentSessionsProvider.overrideWith((Ref ref) => <FocusSession>[]),
         ringsOnTimeProvider.overrideWith((Ref ref) => true),
+        if (focus != null) focusControllerProvider.overrideWith((Ref ref) => _Focus(ref, focus)),
         pendingOpsProvider.overrideWith((Ref ref) => const <QueuedOp>[]),
         deadOpsProvider.overrideWith((Ref ref) => const <QueuedOp>[]),
         queueIdMapProvider.overrideWith((Ref ref) => const <String, String>{}),
@@ -518,6 +527,21 @@ void main() {
     for (final MorePage page in MorePage.values) {
       await tap(tester, find.widgetWithText(ListTile, page.label));
       await check(page.label);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('a focus session is seen on Today and among the tasks', (WidgetTester tester) async {
+    await show(tester,
+        home: const HomeShell(),
+        focus: const FocusState(
+            phase: FocusPhase.running, remaining: Duration(minutes: 24, seconds: 28)));
+    for (final String tab in <String>['Today', 'Tasks']) {
+      await tap(tester, find.widgetWithText(NavigationDestination, tab));
+      expect(find.text('24:28'), findsOneWidget, reason: tab);
+      await tap(tester, find.text('24:28'));
+      expect(find.byType(FocusScreen), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
     }

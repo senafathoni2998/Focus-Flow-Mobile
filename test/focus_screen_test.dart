@@ -2,15 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:focusflow_mobile/features/focus/focus_button.dart';
 import 'package:focusflow_mobile/features/focus/focus_screen.dart';
 import 'package:focusflow_mobile/features/focus/spiral.dart';
 import 'package:focusflow_mobile/models/focus_session.dart';
 import 'package:focusflow_mobile/models/task.dart';
+import 'package:focusflow_mobile/models/user.dart';
 import 'package:focusflow_mobile/providers/filter_provider.dart';
 import 'package:focusflow_mobile/providers/session_provider.dart';
+import 'package:focusflow_mobile/providers/today_provider.dart';
 
 /// From version 14, Android lets an app ring on the second only after the user has
 /// said so, on a page of its own settings. Nobody would find that by themselves.
+
+class _At extends FocusController {
+  _At(super.ref, FocusState at) {
+    state = at;
+  }
+}
 
 void main() {
   late bool allowed;
@@ -18,7 +27,12 @@ void main() {
   Future<void> show(WidgetTester tester,
       {List<Task> tasks = const <Task>[],
       Size size = const Size(360, 1200),
-      double textScale = 1}) async {
+      double textScale = 1,
+      int focusMin = 25,
+      FocusState? state,
+      DateTime? now,
+      List<FocusSession> sessions = const <FocusSession>[],
+      Widget home = const FocusScreen()}) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('dexterous.com/flutter/local_notifications'),
         (MethodCall c) async => switch (c.method) {
@@ -33,14 +47,17 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: <Override>[
         allTasksProvider.overrideWith((Ref ref) => tasks),
-        recentSessionsProvider.overrideWith((Ref ref) async => <FocusSession>[]),
+        recentSessionsProvider.overrideWith((Ref ref) async => sessions),
+        if (now != null) clockProvider.overrideWithValue(() => now),
+        focusSettingsProvider.overrideWith((Ref ref) => FocusSettings(focusMin: focusMin)),
+        if (state != null) focusControllerProvider.overrideWith((Ref ref) => _At(ref, state)),
       ],
       child: MaterialApp(
         builder: (BuildContext context, Widget? screen) => MediaQuery(
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
           child: screen!,
         ),
-        home: const FocusScreen(),
+        home: home,
       ),
     ));
     await tester.pumpAndSettle();
@@ -125,5 +142,61 @@ void main() {
     expect(SpiralPainter.path(1).contains(const Offset(20.2, 144)), isTrue);
     expect(SpiralPainter.path(1).contains(const Offset(10, 10)), isFalse);
     expect(SpiralPainter.path(1).contains(const Offset(45, 144)), isFalse);
+  });
+
+  // Up to four hours. The hours used to be left out, so an hour was "00:00".
+  for (final (int minutes, String says) in <(int, String)>[(25, '25:00'), (60, '60:00'), (90, '90:00'), (240, '240:00')]) {
+    testWidgets('a session of $minutes minutes is $says', (WidgetTester tester) async {
+      allowed = true;
+      await show(tester, focusMin: minutes);
+      expect(find.text(says), findsOneWidget);
+    });
+  }
+
+  group('the button to the timer', () {
+    Future<void> bar(WidgetTester tester, FocusState state) async {
+      allowed = true;
+      await show(tester, state: state, home: Scaffold(appBar: AppBar(actions: const <Widget>[FocusButton()])));
+    }
+
+    testWidgets('is only that while no session is under way', (WidgetTester tester) async {
+      await bar(tester, const FocusState(remaining: Duration(minutes: 25)));
+      expect(find.byTooltip('Focus timer'), findsOneWidget);
+      expect(find.textContaining(':'), findsNothing);
+    });
+
+    for (final (FocusPhase phase, IconData icon) in <(FocusPhase, IconData)>[
+      (FocusPhase.running, Icons.timer_outlined),
+      (FocusPhase.paused, Icons.pause),
+    ]) {
+      testWidgets('says what is left of one that is ${phase.name}', (WidgetTester tester) async {
+        await bar(tester, FocusState(phase: phase, remaining: const Duration(minutes: 74, seconds: 8)));
+        expect(find.text('74:08'), findsOneWidget);
+        expect(find.byIcon(icon), findsOneWidget);
+        expect(tester.getSize(find.byType(IconButton)), const Size(48, 48));
+        await tester.tap(find.byType(FocusButton));
+        await tester.pumpAndSettle();
+        expect(find.byType(FocusScreen), findsOneWidget);
+      });
+    }
+  });
+
+  // As many as Overview counts. The server sends those of seven times 24 hours.
+  testWidgets('seven days are today and the six before it', (WidgetTester tester) async {
+    allowed = true;
+    FocusSession done(DateTime from) => FocusSession(
+          id: '$from',
+          type: 'pomodoro',
+          duration: 1500,
+          status: 'completed',
+          startTime: from,
+          endTime: from.add(const Duration(minutes: 25)),
+        );
+    await show(tester, now: DateTime(2026, 12, 28, 18), sessions: <FocusSession>[
+      done(DateTime(2026, 12, 28, 9)),
+      done(DateTime(2026, 12, 22, 0, 5)),
+      done(DateTime(2026, 12, 21, 23, 50)),
+    ]);
+    expect(find.text('2 pomodoros · 50 min'), findsOneWidget);
   });
 }

@@ -8,7 +8,7 @@ import '../../providers/tags_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
-import '../focus/focus_screen.dart';
+import '../focus/focus_button.dart';
 import '../search/search_screen.dart';
 import 'calendar_view.dart';
 import 'matrix_view.dart';
@@ -116,13 +116,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             // sixth bottom-nav destination — five is already the Material maximum
             // and six labels crowd a 360dp screen — and this is where the intent
             // starts, since a pomodoro is usually run FOR a task.
-            IconButton(
-              tooltip: tr('Focus timer'),
-              icon: const Icon(Icons.timer_outlined),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const FocusScreen()),
-              ),
-            ),
+            const FocusButton(),
             // Only what is used all the time has a button of its own: with more of
             // them the title was cut off on a phone.
             PopupMenuButton<String>(

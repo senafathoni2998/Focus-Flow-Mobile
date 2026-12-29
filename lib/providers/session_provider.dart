@@ -55,6 +55,12 @@ class FocusState {
     return started > 0 ? started : lengths.seconds(type);
   }
 
+  /// "24:28". All of it in minutes, as on the web: a session can take four hours.
+  String get left {
+    final String seconds = '${remaining.inSeconds % 60}'.padLeft(2, '0');
+    return '${'${remaining.inMinutes}'.padLeft(2, '0')}:$seconds';
+  }
+
   double get progress {
     final total = plannedSeconds;
     if (total <= 0) return 0;

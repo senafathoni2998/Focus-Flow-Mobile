@@ -1,6 +1,8 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:focusflow_mobile/core/theme.dart';
 
 /// What the end of a focus session needs from the Android project. Each of these
 /// fails without a word: the tests run without Android, and CI builds a debug APK.
@@ -22,5 +24,59 @@ void main() {
     expect(rules, contains('-keepattributes Signature'));
     expect(rules, contains('extends com.google.gson.reflect.TypeToken'));
     expect(rules, contains('@com.google.gson.annotations.SerializedName <fields>;'));
+  });
+
+  // Android draws it, and knows neither the theme of the app nor its texts.
+  group('the home-screen widget', () {
+    String res(String path) => File('android/app/src/main/res/$path').readAsStringSync();
+    Map<String, String> named(String path, String kind) => <String, String>{
+          for (final RegExpMatch m
+              in RegExp('<$kind name="([^"]+)"[^>]*>([^<]*)<').allMatches(res(path)))
+            m[1]!: m[2]!,
+        };
+
+    for (final (String folder, ThemeData theme) in <(String, ThemeData)>[
+      ('values', AppTheme.light()),
+      ('values-night', AppTheme.dark()),
+    ]) {
+      test('has the colours of the app: $folder', () {
+        String hex(Color c) =>
+            '#${(c.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+        expect(named('$folder/widget.xml', 'color'), <String, String>{
+          'widget_card': hex(theme.colorScheme.surfaceContainerLow),
+          'widget_text': hex(theme.colorScheme.onSurface),
+          'widget_muted': hex(theme.colorScheme.onSurfaceVariant),
+        });
+      });
+    }
+
+    test('has no others, which would stay as they are in the dark', () {
+      for (final String path in <String>[
+        'layout/focusflow_widget.xml',
+        'layout/focusflow_widget_preview.xml',
+        'drawable/widget_background.xml',
+      ]) {
+        expect(res(path), isNot(contains('"#')), reason: path);
+      }
+    });
+
+    test('asks to be drawn again when the day is over, and answers to it', () {
+      final String provider =
+          File('android/app/src/main/kotlin/com/focusflow/mobile/FocusFlowWidgetProvider.kt')
+              .readAsStringSync();
+      expect(provider, contains('AlarmManager.RTC, midnight'));
+      expect(provider, contains('if (intent.action == NEW_DAY) refreshAll(context)'));
+    });
+
+    test('says everything in Indonesian as well', () {
+      expect(named('values-in/strings.xml', 'string').keys,
+          named('values/strings.xml', 'string').keys);
+    });
+
+    test('shows what it is for where one chooses it', () {
+      expect(res('xml/focusflow_widget_info.xml'), contains('@layout/focusflow_widget_preview"'));
+      expect('@string/widget_sample'.allMatches(res('layout/focusflow_widget_preview.xml')),
+          hasLength(4));
+    });
   });
 }

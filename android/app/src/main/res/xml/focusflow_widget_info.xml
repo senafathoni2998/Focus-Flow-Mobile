@@ -6,5 +6,5 @@
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen"
     android:description="@string/widget_description"
-    android:previewLayout="@layout/focusflow_widget"
+    android:previewLayout="@layout/focusflow_widget_preview"
     android:updatePeriodMillis="1800000" />

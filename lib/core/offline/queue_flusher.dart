@@ -93,6 +93,9 @@ enum SubmitOutcome {
   deferred,
 }
 
+/// With the answer of the server, when it was [SubmitOutcome.sent].
+typedef Submitted = ({SubmitOutcome outcome, Map<String, dynamic>? response});
+
 int _realNow() => DateTime.now().millisecondsSinceEpoch;
 
 class QueueFlusher {
@@ -110,7 +113,7 @@ class QueueFlusher {
     int Function() nowMs = _realNow,
   })  : _store = store,
         _transport = transport,
-        _currentUserId = currentUserId,
+        _whoIsIn = currentUserId,
         _onChanged = onChanged,
         _onSent = onSent,
         _versionUnder = versionUnder,
@@ -120,7 +123,7 @@ class QueueFlusher {
 
   final WriteQueueStore _store;
   final QueueTransport _transport;
-  final Future<String?> Function() _currentUserId;
+  final Future<String?> Function() _whoIsIn;
   final void Function(QueueDoc doc, String? inFlightOpId, FlushState state,
           bool recoveredFromCorruption)
       _onChanged;
@@ -144,6 +147,31 @@ class QueueFlusher {
   bool _pausedAuth = false;
   Timer? _timer;
   bool _disposed = false;
+
+  /// Null as well when the keystore cannot say.
+  Future<String?> _currentUserId() async {
+    try {
+      return await _whoIsIn();
+    } catch (e) {
+      debugPrint('[queue] who is signed in? $e');
+      return null;
+    }
+  }
+
+  /// Who waits to hear what becomes of an op, by its id.
+  final Map<String, Completer<Submitted>> _asked = <String, Completer<Submitted>>{};
+
+  /// The op that went out at once, for as long as whoever made it waits to hear. If the
+  /// server refuses that one it is enough to tell them. Any other is kept under "Unsent
+  /// changes": it may have been called saved, or nobody may be looking any more.
+  String? _atOnce;
+
+  /// The op whose turn it is, until it is said what became of it.
+  String? _turn;
+
+  /// How long whoever saved something looks at a busy button for the sake of what is
+  /// ahead of it: a long queue, or a request that is not answered.
+  static const Duration _patience = Duration(seconds: 5);
 
   /// Consecutive sends that got no answer at all.
   ///
@@ -282,23 +310,21 @@ class QueueFlusher {
     _disposed = true;
     _timer?.cancel();
     _timer = null;
+    _tellTheRest();
   }
 
   // --- enqueue ---------------------------------------------------------------
 
-  /// Persist an op, then attempt it if nothing is ahead of it.
+  /// Persist an op, have it sent in its turn, and say what became of it.
   ///
   /// ONE CODE PATH, online and offline. The alternative — attempt inline and only
   /// queue on failure — makes the offline branch run on maybe 1% of writes, where
   /// it rots undetected, and leaves a window in which a request has been sent but
   /// never persisted. Here the op is durable before anything touches the wire.
   ///
-  /// The terminal branch below is what preserves today's UX exactly: online, a
-  /// 400 still throws out of `TasksController` and surfaces inline in the editor,
-  /// and never becomes a dead letter. Only writes that were genuinely deferred
-  /// can end up in "Unsent changes".
-  Future<({SubmitOutcome outcome, Map<String, dynamic>? response})> submit(
-      QueuedOp op) async {
+  /// A 400 throws out of `TasksController` and surfaces inline in the editor. It only
+  /// becomes a dead letter as well when the write had to wait, see [_atOnce].
+  Future<Submitted> submit(QueuedOp op) async {
     while (_reading != null) {
       await _reading;
     }
@@ -370,17 +396,12 @@ class QueueFlusher {
     // Ticked twice in a row is ticked once. A tick that was given up does not show, and
     // comes back with its row. Of a task that repeats, the second would finish the next
     // occurrence too.
-    if (op.kind == OpKind.completeTask &&
-        _doc.ops.where((QueuedOp o) => o.target == op.target).lastOrNull?.kind == op.kind) {
-      kick();
-      return (outcome: SubmitOutcome.deferred, response: null);
-    }
+    final QueuedOp? before =
+        _doc.ops.where((QueuedOp o) => o.target == op.target).lastOrNull;
+    if (op.kind == OpKind.completeTask && before?.kind == op.kind) return _sent(before!.id);
 
     if (_doc.ops.length >= kMaxPending) throw const QueueFullException();
 
-    // Not "or a timer is running": one is left behind when "Retry now" does not
-    // wait for it, and the next write would be called deferred for no reason.
-    final bool hadWork = _doc.ops.isNotEmpty;
     final int seq = _doc.seq + 1;
     final QueuedOp staged = _rebased(op.copyWith(seq: seq));
 
@@ -389,125 +410,48 @@ class QueueFlusher {
     // Tapping + five times is one request that says +5, not five queued behind
     // each other. Only ever merges into an op that has never been on the wire
     // and is not the one in flight — see coalesceDelta for why each guard is
-    // there. Reported as `deferred`, because it is: nothing was sent.
-    if (isDeltaKind(staged.kind)) {
-      final List<QueuedOp>? merged =
-          coalesceDelta(ops, staged, inFlightOpId: _inFlightOpId);
-      if (merged != null) {
-        await _commit(_doc.copyWith(seq: seq, ops: merged));
-        kick();
-        return (outcome: SubmitOutcome.deferred, response: null);
-      }
-    }
+    // there.
+    final List<QueuedOp>? merged = isDeltaKind(staged.kind)
+        ? coalesceDelta(ops, staged, inFlightOpId: _inFlightOpId)
+        : null;
 
-    await _commit(_doc.copyWith(seq: seq, ops: ops));
-
-    if (hadWork || _pausedAuth) {
-      kick();
-      return (outcome: SubmitOutcome.deferred, response: null);
-    }
-    return _submitInline(staged.id);
+    if (ops.length == 1) _atOnce = staged.id;
+    final Future<void> written = _commit(_doc.copyWith(seq: seq, ops: merged ?? ops));
+    // Asked before that is done: a pass that is under way sends it, and an answer that
+    // nobody has asked for yet is not kept.
+    final Future<Submitted> answer = _sent((merged ?? ops).last.id)..ignore();
+    await written;
+    return answer;
   }
 
-  Future<({SubmitOutcome outcome, Map<String, dynamic>? response})> _submitInline(
-      String opId) async {
-    if (_flushing) {
-      _rerun = true;
-      return (outcome: SubmitOutcome.deferred, response: null);
-    }
-    _flushing = true;
-    try {
-      if (_doc.ops.isEmpty || _doc.ops.first.id != opId) {
-        _rerun = true;
-        return (outcome: SubmitOutcome.deferred, response: null);
-      }
-      final String? uid = await _currentUserId();
-      if (uid == null || uid != _store.scope) {
-        return (outcome: SubmitOutcome.deferred, response: null);
-      }
+  /// Have [opId] sent, and say what became of it.
+  Future<Submitted> _sent(String opId) {
+    final Completer<Submitted> asked = _asked.putIfAbsent(opId, Completer<Submitted>.new);
+    kick();
+    return asked.future.timeout(_patience, onTimeout: () {
+      // When it is its turn, it is a matter of its own answer.
+      if (opId != _turn) _tell(opId, SubmitOutcome.deferred);
+      return asked.future;
+    });
+  }
 
-      final QueuedOp head = _doc.ops.first;
-      final Resolution r = resolve(head, _doc.idMap);
-      if (!r.isReady) {
-        await _dieHead(head,
-            reason: DeadReason.orphaned,
-            message: 'What it belongs to was not saved.');
-        return (outcome: SubmitOutcome.deferred, response: null);
-      }
+  void _tell(String opId, SubmitOutcome outcome, [Map<String, dynamic>? response]) {
+    if (opId == _atOnce) _atOnce = null;
+    _asked.remove(opId)?.complete((outcome: outcome, response: response));
+  }
 
-      if (!await _onTheWire(head)) {
-        return (outcome: SubmitOutcome.deferred, response: null);
-      }
-      final String? sentUnderScope = _store.scope;
-      final TransportResult res = await _send(r.op!);
-      _inFlightOpId = null;
+  void _refuse(String opId, int? status, String? message) {
+    if (opId == _atOnce) _atOnce = null;
+    _asked.remove(opId)?.completeError(ApiException(
+        message ?? 'Could not save this change.',
+        statusCode: status,
+        hadResponse: true));
+  }
 
-      // RE-CHECKED AFTER THE AWAIT, not only before it. The send can straddle a
-      // sign-out and a sign-in as somebody else: `setScope` replaces `_doc`
-      // wholesale with the new account's queue, and applying this outcome to it
-      // would delete one of THEIR ops. Abandoning the outcome is safe — the op
-      // is still in its own account's file with its idempotency key intact, so
-      // replaying it resolves whatever actually happened.
-      // The same when this queue is closed: its file may be in other hands by now.
-      if (_disposed || sentUnderScope != _store.scope) {
-        _state = FlushState.idle;
-        _emit();
-        return (outcome: SubmitOutcome.deferred, response: null);
-      }
-
-      final OpOutcome outcome = classify(
-        kind: head.kind,
-        status: res.status,
-        hadResponse: res.hadResponse,
-        hasRetryAfter: res.retryAfterSeconds != null,
-        attempts: head.attempts,
-      );
-
-      switch (outcome) {
-        case OpOutcome.succeeded:
-          await _succeedHead(head, res, r.op!);
-          _state = FlushState.idle;
-          if (_doc.ops.isEmpty && _touched.isNotEmpty) {
-            final Set<OpEntity> touched = Set<OpEntity>.from(_touched);
-            _touched.clear();
-            _onDrained(touched);
-          }
-          return (outcome: SubmitOutcome.sent, response: res.body);
-
-        case OpOutcome.terminal:
-          // Remove it WITHOUT dead-lettering. The user is looking at the editor
-          // and gets the server's own message inline, exactly as before.
-          await _drop(head);
-          _state = FlushState.idle;
-          if (_finishedElsewhere(head, res)) _onDrained(<OpEntity>{head.entity});
-          throw ApiException(
-            res.message ?? 'Could not save this change.',
-            statusCode: res.status,
-            hadResponse: true,
-          );
-
-        case OpOutcome.authPaused:
-          await _setAttempts(head, head.attempts); // turned away at the door
-          pauseForAuth();
-          return (outcome: SubmitOutcome.deferred, response: null);
-
-        case OpOutcome.retryTransport:
-          await _deferForNetwork(head, neverSent: res.neverSent);
-          return (outcome: SubmitOutcome.deferred, response: null);
-
-        case OpOutcome.retryServer:
-        case OpOutcome.retryPending:
-          await _penaliseHead(head, outcome, res);
-          _armForHead();
-          return (outcome: SubmitOutcome.deferred, response: null);
-      }
-    } finally {
-      _inFlightOpId = null;
-      _flushing = false;
-      if (_rerun) {
-        _rerun = false;
-        kick();
-      }
+  /// Nothing goes out for now, for want of a signal or of somebody who is signed in.
+  void _tellTheRest() {
+    for (final String opId in _asked.keys.toList()) {
+      _tell(opId, SubmitOutcome.deferred);
     }
   }
 
@@ -534,7 +478,8 @@ class QueueFlusher {
       } while (_rerun && !_disposed);
     } finally {
       _flushing = false;
-      _inFlightOpId = null;
+      _inFlightOpId = _turn = null;
+      _tellTheRest();
     }
   }
 
@@ -597,6 +542,7 @@ class QueueFlusher {
         continue;
       }
 
+      _turn = head.id;
       if (!await _onTheWire(head)) {
         _state = FlushState.idle;
         _emit();
@@ -606,7 +552,12 @@ class QueueFlusher {
       final TransportResult res = await _send(r.op!);
       _inFlightOpId = null;
 
-      // See the note in _submitInline: the scope can change across this await.
+      // RE-CHECKED AFTER THE AWAIT, not only before it. The send can straddle a
+      // sign-out and a sign-in as somebody else: `setScope` replaces `_doc`
+      // wholesale with the new account's queue, and applying this outcome to it
+      // would delete one of THEIR ops. Abandoning the outcome is safe — the op
+      // is still in its own account's file with its idempotency key intact, so
+      // replaying it resolves whatever actually happened.
       // The same when this queue is closed: its file may be in other hands by now.
       if (_disposed || sentUnderScope != _store.scope) {
         _state = FlushState.idle;
@@ -625,8 +576,17 @@ class QueueFlusher {
       switch (outcome) {
         case OpOutcome.succeeded:
           await _succeedHead(head, res, r.op!);
+          _tell(head.id, SubmitOutcome.sent, res.body);
 
         case OpOutcome.terminal:
+          if (head.id == _atOnce) {
+            // Remove it WITHOUT dead-lettering. The user is looking at the editor
+            // and gets the server's own message inline.
+            await _drop(head);
+            if (_finishedElsewhere(head, res)) _touched.add(head.entity);
+            _refuse(head.id, res.status, res.message);
+            break;
+          }
           if (_finishedElsewhere(head, res)) {
             // Ticked on the day that a change before it was to put it on.
             if (_doc.dead.any((QueuedOp o) => o.target == head.target && o.seq < head.seq)) {
@@ -638,6 +598,7 @@ class QueueFlusher {
             // Done, which is what was asked. The pull that follows says where it is.
             _touched.add(head.entity);
             await _drop(head);
+            _tell(head.id, SubmitOutcome.sent);
             break;
           }
           // The pass CONTINUES: one rejected title must not block every other
@@ -983,6 +944,9 @@ class QueueFlusher {
     remaining = _notWaitingFor(head, remaining);
 
     await _commit(_buried(_doc, dying).copyWith(ops: remaining));
+    for (final QueuedOp op in dying) {
+      _refuse(op.id, op.errorStatus, op.errorMessage);
+    }
   }
 
   /// [doc] with [dying] among its dead letters.
@@ -1114,8 +1078,7 @@ class QueueFlusher {
   }
 
   /// Offer the server a row that it refused, now with [edit] taken in.
-  Future<({SubmitOutcome outcome, Map<String, dynamic>? response})> _createAgain(
-      QueuedOp refused, QueuedOp edit) async {
+  Future<Submitted> _createAgain(QueuedOp refused, QueuedOp edit) async {
     bool isEdit(QueuedOp o) => o.method == 'PATCH' && o.target == edit.target;
     final Set<String> waiting = _waitingFor(edit.target);
     await _commit(_inLineAgain(
@@ -1130,21 +1093,7 @@ class QueueFlusher {
       ),
       waiting,
     ));
-    await flush();
-    final QueuedOp? again = _refused(edit.target);
-    if (again != null) {
-      throw ApiException(
-        again.errorMessage ?? 'Could not save this change.',
-        statusCode: again.errorStatus,
-        hadResponse: true,
-      );
-    }
-    return (
-      outcome: _doc.ops.any((QueuedOp o) => o.id == refused.id)
-          ? SubmitOutcome.deferred
-          : SubmitOutcome.sent,
-      response: null,
-    );
+    return _sent(refused.id);
   }
 
   /// What cannot go out before the row [localId] is there: given up already, or in

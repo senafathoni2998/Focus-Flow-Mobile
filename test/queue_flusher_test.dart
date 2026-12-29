@@ -48,6 +48,21 @@ class GatedTransport implements QueueTransport {
   }
 }
 
+/// Every request waits for its [answer], which come in the order of the requests.
+class HeldTransport implements QueueTransport {
+  final List<ResolvedOp> sent = <ResolvedOp>[];
+  final List<Completer<TransportResult>> _waiting = <Completer<TransportResult>>[];
+
+  @override
+  Future<TransportResult> send(ResolvedOp op) {
+    sent.add(op);
+    _waiting.add(Completer<TransportResult>());
+    return _waiting.last.future;
+  }
+
+  void answer(TransportResult result) => _waiting.removeAt(0).complete(result);
+}
+
 /// Keeps a row for every key it is sent a create under, as the real server does,
 /// whatever becomes of its answer.
 class KeepsRows implements QueueTransport {
@@ -129,6 +144,20 @@ class _SlowStore extends WriteQueueStore {
     await gate?.future;
     return doc;
   }
+}
+
+/// Without a file, for a test that lets the time go by: real file access never
+/// completes inside testWidgets.
+class _InMemory extends WriteQueueStore {
+  /// Holds up every write from when it is set.
+  Completer<void>? gate;
+
+  @override
+  Future<void> save(QueueDoc doc) async => gate?.future;
+
+  /// Made when it is asked for: one from inside testWidgets never completes outside.
+  @override
+  Future<void> get idle async {}
 }
 
 /// Takes as long over each write as the test wants.
@@ -619,6 +648,374 @@ void main() {
     });
   });
 
+  // Whoever saves something hears what became of it. "Saved offline" is for when there is
+  // no signal, not for when something else is still on its way.
+  group('a change made while another is on its way', () {
+    late HeldTransport server;
+    setUp(() => flusher = build(const <TransportResult>[], via: server = HeldTransport()));
+
+    Matcher refusedWith(String message) => throwsA(isA<ApiException>()
+        .having((ApiException e) => e.message, 'message', message));
+
+    test('is sent after it, and says so', () async {
+      final first = flusher.submit(mkOp('a', assigns: 'local_a'));
+      await settle();
+      final second = flusher.submit(mkOp('b', assigns: 'local_b'));
+      await settle();
+      expect(server.sent, hasLength(1)); // one at a time
+
+      server.answer(ok(id: 'srv_a'));
+      await settle();
+      server.answer(ok(id: 'srv_b'));
+      expect((await first).outcome, SubmitOutcome.sent);
+      expect((await second).outcome, SubmitOutcome.sent);
+      expect(((await second).response!['task'] as Map<String, dynamic>)['id'], 'srv_b');
+    });
+
+    test('says so as well when several taps went out as one', () async {
+      QueuedOp tap(String id) => mkOp(id,
+          kind: OpKind.checkInHabit,
+          target: 'h1',
+          body: <String, dynamic>{'delta': 1, 'date': '2026-12-29'},
+          key: 'key_$id${'0' * 8}');
+      final taps = <Future<({SubmitOutcome outcome, Map<String, dynamic>? response})>>[
+        flusher.submit(tap('a')),
+      ];
+      await settle();
+      taps
+        ..add(flusher.submit(tap('b')))
+        ..add(flusher.submit(tap('c')));
+      await settle();
+      server.answer(ok(status: 200));
+      await settle();
+      server.answer(ok(status: 200));
+
+      expect(<SubmitOutcome>[for (final tap in taps) (await tap).outcome],
+          everyElement(SubmitOutcome.sent));
+      expect(server.sent.map((ResolvedOp o) => o.body!['delta']), <int>[1, 2]);
+    });
+
+    test('and so does a second tick on the same task, which goes nowhere', () async {
+      final first = flusher.submit(mkOp('a', kind: OpKind.completeTask, target: 't1'));
+      await settle();
+      final second = flusher.submit(mkOp('b', kind: OpKind.completeTask, target: 't1'));
+      await settle();
+      server.answer(ok(status: 200));
+
+      expect((await first).outcome, SubmitOutcome.sent);
+      expect((await second).outcome, SubmitOutcome.sent);
+      expect(server.sent, hasLength(1));
+    });
+
+    test('is refused to whoever made it, and kept: they may be somewhere else by then', () async {
+      final first = flusher.submit(mkOp('a', assigns: 'local_a'));
+      await settle();
+      final Future<void> heard = Future.wait(<Future<void>>[
+        for (final String id in <String>['b', 'c', 'd'])
+          expectLater(flusher.submit(mkOp(id, assigns: 'local_$id')), refusedWith('Not $id')),
+      ]);
+      await settle();
+      server.answer(ok());
+      for (final String id in <String>['b', 'c', 'd']) {
+        await settle();
+        server.answer(http(400, message: 'Not $id'));
+      }
+
+      await heard;
+      expect((await first).outcome, SubmitOutcome.sent);
+      expect(flusher.doc.dead.map((QueuedOp o) => o.id), <String>['b', 'c', 'd']);
+      expect(flusher.pendingCount, 0);
+    });
+
+    test('takes what was done to it along when it is refused, and can be tried again', () async {
+      unawaited(flusher.submit(mkOp('x', assigns: 'local_x')));
+      await settle();
+      final task = flusher.submit(mkOp('a', assigns: 'local_a'));
+      await settle();
+      final tick = flusher.submit(mkOp('t',
+          kind: OpKind.completeTask, target: 'local_a', deps: <String>['local_a']));
+      await settle();
+      final Future<void> heard = Future.wait(<Future<void>>[
+        expectLater(task, refusedWith('No')),
+        expectLater(tick, refusedWith('What it belongs to was not saved.')),
+      ]);
+      server.answer(ok());
+      await settle();
+      server.answer(http(400, message: 'No'));
+      await heard;
+      expect(flusher.doc.dead.map((QueuedOp o) => o.id), <String>['a', 't']);
+
+      await flusher.retryDead('a');
+      await settle();
+      server.answer(ok(id: 'srv_a'));
+      await settle();
+      server.answer(ok(status: 200));
+      await settle();
+      expect(server.sent.last.path, '/tasks/srv_a/complete');
+      expect(flusher.deadCount, 0);
+    });
+
+    test('is as good as sent when somebody else has finished the task already', () async {
+      unawaited(flusher.submit(mkOp('x', assigns: 'local_x')));
+      await settle();
+      final tick = flusher.submit(mkOp('t',
+          kind: OpKind.completeTask, target: 't1', body: <String, dynamic>{'on': '2026-12-29'}));
+      await settle();
+      server.answer(ok());
+      await settle();
+      server.answer(http(409));
+      expect((await tick).outcome, SubmitOutcome.sent);
+      expect(flusher.deadCount, 0);
+    });
+
+    test('says so too when it puts right what was refused', () async {
+      unawaited(flusher.submit(mkOp('x', assigns: 'local_x')));
+      await settle();
+      final Future<void> heard =
+          expectLater(flusher.submit(mkOp('a', assigns: 'local_a')), refusedWith('No'));
+      await settle();
+      server.answer(ok());
+      await settle();
+      server.answer(http(400, message: 'No'));
+      await heard;
+
+      unawaited(flusher.submit(mkOp('y', assigns: 'local_y')));
+      await settle();
+      final Future<Submitted> again = flusher.submit(mkOp('e',
+          kind: OpKind.updateTask,
+          target: 'local_a',
+          deps: <String>['local_a'],
+          body: <String, dynamic>{'title': 'Better'}));
+      await settle();
+      server.answer(ok());
+      await settle();
+      server.answer(ok());
+      expect((await again).outcome, SubmitOutcome.sent);
+      expect(flusher.deadCount, 0);
+    });
+
+    test('hears why it is given up, when what it belongs to was refused', () async {
+      final task = flusher.submit(mkOp('a', assigns: 'local_a'));
+      await settle();
+      final step = flusher.submit(mkOp('b',
+          kind: OpKind.updateTask,
+          target: 'local_a',
+          deps: <String>['local_a'],
+          body: <String, dynamic>{'title': 'x'}));
+      await settle();
+      final heard = Future.wait(<Future<void>>[
+        expectLater(task, throwsA(isA<ApiException>())),
+        expectLater(
+            step,
+            throwsA(isA<ApiException>().having((ApiException e) => e.message, 'message',
+                'What it belongs to was not saved.'))),
+      ]);
+      server.answer(http(400));
+
+      await heard;
+      expect(flusher.doc.dead.single.id, 'b'); // what was typed is still there
+    });
+
+    test('waits like the other one when that finds no signal', () async {
+      final first = flusher.submit(mkOp('a', assigns: 'local_a'));
+      await settle();
+      final second = flusher.submit(mkOp('b', assigns: 'local_b'));
+      await settle();
+      server.answer(offline());
+
+      expect((await first).outcome, SubmitOutcome.deferred);
+      expect((await second).outcome, SubmitOutcome.deferred);
+      expect(server.sent, hasLength(1));
+      expect(flusher.pendingCount, 2);
+    });
+
+    test('leaves nobody waiting when somebody signs out', () async {
+      unawaited(flusher.submit(mkOp('a', assigns: 'local_a')));
+      await settle();
+      final second = flusher.submit(mkOp('b', assigns: 'local_b'));
+      await settle();
+      uid = null;
+      await flusher.setScope(null);
+      server.answer(ok());
+      expect((await second).outcome, SubmitOutcome.deferred);
+    });
+
+    test('nor when the app goes over to another server', () async {
+      unawaited(flusher.submit(mkOp('a', assigns: 'local_a')));
+      await settle();
+      final second = flusher.submit(mkOp('b', assigns: 'local_b'));
+      await settle();
+      flusher.dispose();
+      expect((await second.timeout(const Duration(seconds: 1))).outcome, SubmitOutcome.deferred);
+    });
+
+    testWidgets('does not wait long for those ahead of it', (WidgetTester tester) async {
+      store = _InMemory()..setScope('u1');
+      flusher = build(const <TransportResult>[], via: server);
+      SubmitOutcome? second;
+      unawaited(flusher.submit(mkOp('a', assigns: 'local_a')));
+      await tester.pump();
+      unawaited(flusher.submit(mkOp('b', assigns: 'local_b')).then((r) => second = r.outcome));
+      await tester.pump(const Duration(seconds: 4));
+      expect(second, isNull);
+      await tester.pump(const Duration(seconds: 2));
+      expect(second, SubmitOutcome.deferred);
+
+      // Nobody is there any more to hear that it was refused.
+      server.answer(ok());
+      await tester.pump();
+      server.answer(http(400));
+      await tester.pump();
+      expect(flusher.deadCount, 1);
+    });
+
+    testWidgets('and hears at once that there is no signal', (WidgetTester tester) async {
+      store = _InMemory()..setScope('u1');
+      flusher = build(const <TransportResult>[], via: server);
+      final List<SubmitOutcome> heard = <SubmitOutcome>[];
+      for (final String id in <String>['a', 'b', 'c']) {
+        unawaited(flusher.submit(mkOp(id, assigns: 'local_$id')).then((r) => heard.add(r.outcome)));
+        await tester.pump();
+      }
+      server.answer(offline());
+      await tester.pump();
+      expect(heard, List<SubmitOutcome>.filled(3, SubmitOutcome.deferred));
+      flusher.dispose(); // it would try again in a moment
+    });
+
+    testWidgets('nor does it give up while its own answer is written down',
+        (WidgetTester tester) async {
+      final _InMemory disk = _InMemory()..setScope('u1');
+      store = disk;
+      flusher = build(const <TransportResult>[], via: server);
+      SubmitOutcome? heard;
+      unawaited(flusher.submit(mkOp('a', assigns: 'local_a')).then((r) => heard = r.outcome));
+      await tester.pump(const Duration(milliseconds: 4990));
+      disk.gate = Completer<void>();
+      server.answer(ok());
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(heard, isNull);
+      disk.gate!.complete();
+      await tester.pump();
+      expect(heard, SubmitOutcome.sent);
+    });
+
+    testWidgets('but does wait for its own answer', (WidgetTester tester) async {
+      store = _InMemory()..setScope('u1');
+      flusher = build(const <TransportResult>[], via: server);
+      SubmitOutcome? second;
+      unawaited(flusher.submit(mkOp('a', assigns: 'local_a')));
+      await tester.pump();
+      unawaited(flusher.submit(mkOp('b', assigns: 'local_b')).then((r) => second = r.outcome));
+      await tester.pump(const Duration(seconds: 4));
+      server.answer(ok());
+      await tester.pump(const Duration(seconds: 10));
+      expect(second, isNull);
+      server.answer(ok(id: 'srv_b'));
+      await tester.pump();
+      expect(second, SubmitOutcome.sent);
+    });
+  });
+
+  for (final (String what, TransportResult answer, Matcher heard)
+      in <(String, TransportResult, Matcher)>[
+    (
+      'sent',
+      ok(),
+      completion(isA<Submitted>()
+          .having((Submitted r) => r.outcome, 'outcome', SubmitOutcome.sent))
+    ),
+    ('refused', http(400), throwsA(isA<ApiException>())),
+  ]) {
+    test('a change is said to be $what also when that is quicker than writing it down', () async {
+      store = _SlowDisk()..setScope('u1');
+      final List<Completer<void>> writes = (store as _SlowDisk).writes;
+      flusher = build(<TransportResult>[answer]);
+      final Future<Submitted> saved = flusher.submit(mkOp('a', assigns: 'local_a'));
+      await pump();
+      writes[1].complete(); // that it goes out
+      await pump();
+      expect(transport.sent, hasLength(1));
+      writes[2].complete(); // that it is gone
+      await pump();
+      writes[0].complete();
+      await expectLater(saved, heard);
+    });
+  }
+
+  // Promised is promised: "saved offline" was said of the first.
+  for (final (String what, QueuedOp Function(String id) same) in <(String, QueuedOp Function(String))>[
+    (
+      'tap',
+      (String id) => mkOp(id,
+          kind: OpKind.checkInHabit,
+          target: 'h1',
+          body: <String, dynamic>{'delta': 1, 'date': '2026-12-29'},
+          key: 'key_$id${'0' * 8}')
+    ),
+    ('tick', (String id) => mkOp(id, kind: OpKind.completeTask, target: 't1')),
+  ]) {
+    test('a $what kept for later is not lost when the next one goes with it and is refused',
+        () async {
+      flusher = build(<TransportResult>[
+        const TransportResult(status: null, hadResponse: false, neverSent: true),
+        http(400),
+      ]);
+      expect((await flusher.submit(same('a'))).outcome, SubmitOutcome.deferred);
+      now += const Duration(minutes: 10).inMilliseconds;
+      await expectLater(flusher.submit(same('b')), throwsA(isA<ApiException>()));
+      expect(flusher.doc.dead.single.id, 'a');
+    });
+  }
+
+  test('a change waits when the keystore cannot say who is signed in', () async {
+    final List<Object> unhandled = <Object>[];
+    await runZonedGuarded(() async {
+      bool broken = true;
+      transport = FakeTransport(<TransportResult>[ok()]);
+      flusher = QueueFlusher(
+        store: store,
+        transport: transport,
+        currentUserId: () async => broken ? throw StateError('keystore') : uid,
+        onChanged: (QueueDoc _, String? __, FlushState ___, bool ____) {},
+        onSent: (QueuedOp _, String __, Map<String, dynamic>? ___) {},
+        versionUnder: (Map<String, dynamic> _) => null,
+        onDrained: (Set<OpEntity> _) {},
+        nowMs: () => now,
+      );
+      expect((await flusher.submit(mkOp('a', assigns: 'local_a'))).outcome, SubmitOutcome.deferred);
+      broken = false;
+      await flusher.flush();
+      expect(transport.sent, hasLength(1));
+    }, (Object e, StackTrace _) => unhandled.add(e));
+    expect(unhandled, isEmpty);
+  });
+
+  test('a change made while the queue was only looked at is sent, and says so', () async {
+    // Every answer of the server has the queue looked at, and asking the keystore who is
+    // signed in takes a moment.
+    final Completer<void> keystore = Completer<void>();
+    transport = FakeTransport(<TransportResult>[ok()]);
+    flusher = QueueFlusher(
+      store: store,
+      transport: transport,
+      currentUserId: () async {
+        await keystore.future;
+        return uid;
+      },
+      onChanged: (QueueDoc _, String? __, FlushState ___, bool ____) {},
+      onSent: (QueuedOp _, String __, Map<String, dynamic>? ___) {},
+      versionUnder: (Map<String, dynamic> _) => null,
+      onDrained: (Set<OpEntity> _) {},
+      nowMs: () => now,
+    );
+    unawaited(flusher.flush());
+    final saved = flusher.submit(mkOp('a', assigns: 'local_a'));
+    await settle();
+    keystore.complete();
+    expect((await saved).outcome, SubmitOutcome.sent);
+  });
+
   group('dead letter', () {
     test('retry reuses the key when the server released it', () async {
       // A handler returning non-2xx makes withIdempotency delete the key row, so
@@ -744,8 +1141,9 @@ void main() {
       expect(gated.sent.length, 1);
       expect(flusher.inFlightOpId, isNotNull);
 
-      await flusher.submit(mkOp('d',
-          kind: OpKind.deleteTask, target: 'local_a', deps: <String>['local_a']));
+      unawaited(flusher.submit(mkOp('d',
+          kind: OpKind.deleteTask, target: 'local_a', deps: <String>['local_a'])));
+      await settle();
       // Both survive: the create may already exist on the server, so only the
       // delete can clean it up.
       expect(flusher.pendingCount, 2);
@@ -1372,13 +1770,14 @@ void main() {
       final Future<void> deleting = flusher.submit(delete);
       await settle();
       expect(gated.sent, hasLength(1));
-      await flusher.takeBack(
+      unawaited(flusher.takeBack(
           delete,
           mkOp('r',
               kind: OpKind.restoreTask,
               target: 't1',
               deps: <String>['local_bin'],
-              body: <String, dynamic>{'of': 'local_bin'}));
+              body: <String, dynamic>{'of': 'local_bin'})));
+      await settle();
       expect(flusher.doc.ops, hasLength(2));
       gated.gate.complete();
       await deleting;

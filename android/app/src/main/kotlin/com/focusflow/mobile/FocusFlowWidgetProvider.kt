@@ -1,5 +1,6 @@
 package com.focusflow.mobile
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -7,6 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import org.json.JSONObject
 
 /**
@@ -29,13 +34,15 @@ import org.json.JSONObject
  * So the app writes a small SNAPSHOT (see HomeWidgetService on the Dart side) and
  * the widget renders it. The widget is therefore always as fresh as the last time
  * the app had the data — which is honest, and is why it renders the snapshot's own
- * timestamp rather than implying it is live.
+ * timestamp rather than implying it is live. What is due today changes at midnight
+ * all the same, so the snapshot has the days to come in it as well.
  */
 class FocusFlowWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val PREFS = "focusflow_widget"
         const val KEY_PAYLOAD = "payload"
+        private const val NEW_DAY = "com.focusflow.mobile.NEW_DAY"
 
         /** Ask the launcher to redraw every instance of this widget. */
         fun refreshAll(context: Context) {
@@ -48,10 +55,51 @@ class FocusFlowWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == NEW_DAY) refreshAll(context) else super.onReceive(context, intent)
+    }
+
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
         for (id in appWidgetIds) {
             manager.updateAppWidget(id, buildViews(context))
         }
+        drawAgainTomorrow(context)
+    }
+
+    /**
+     * Another day has other tasks due. Android has a widget drawn again by itself, but
+     * takes up to 52 minutes, and has been seen to forget about it. This takes ten at the
+     * most, and does not wake the phone: at night it waits for whoever picks it up.
+     */
+    private fun drawAgainTomorrow(context: Context) {
+        val midnight = Calendar.getInstance().run {
+            add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            timeInMillis
+        }
+        val again = PendingIntent.getBroadcast(
+            context,
+            0,
+            Intent(context, FocusFlowWidgetProvider::class.java).setAction(NEW_DAY),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        context.getSystemService(AlarmManager::class.java)
+            .setWindow(AlarmManager.RTC, midnight, 10 * 60_000L, again)
+    }
+
+    /** What the app wrote down for today, which may be some days ago. */
+    private fun pageFor(json: JSONObject): JSONObject {
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        var page = json
+        val later = json.optJSONArray("later") ?: return page
+        for (i in 0 until later.length()) {
+            val next = later.getJSONObject(i)
+            // In their order, and written like this a later day is a greater text.
+            if (next.getString("day") <= today) page = next
+        }
+        return page
     }
 
     private fun buildViews(context: Context): RemoteViews {
@@ -72,11 +120,12 @@ class FocusFlowWidgetProvider : AppWidgetProvider() {
         } else {
             try {
                 val json = JSONObject(raw)
-                val count = json.optInt("count", 0)
-                val titles = json.optJSONArray("titles")
+                val page = pageFor(json)
+                val count = page.optInt("count", 0)
+                val titles = page.optJSONArray("titles")
 
                 // Written by the app, in the language that was chosen there.
-                val headline = json.optString("headline", "")
+                val headline = page.optString("headline", "")
                 views.setTextViewText(
                     R.id.widget_headline,
                     headline.ifEmpty {

@@ -103,6 +103,7 @@ class Habit {
     this.order,
     required this.stats,
     this.checkIns = const [],
+    this.recent,
   });
 
   final String id;
@@ -120,7 +121,16 @@ class Habit {
   final HabitStats stats;
   final List<HabitCheckIn> checkIns;
 
+  /// The last six weeks, amount by yyyy-MM-dd; a day without a check-in is absent.
+  /// Null from a server that does not send it, which is not the same as empty.
+  final Map<String, double>? recent;
+
   bool get isAmount => goalType == 'amount';
+
+  /// Whether it is to be done on [day], as `isScheduledDay` on the web: a weekly
+  /// one any day, a daily one on its weekdays, of which Sunday is 0.
+  bool isScheduledOn(DateTime day) =>
+      frequencyType != 'daily' || weekdays.isEmpty || weekdays.contains(day.weekday % 7);
 
   factory Habit.fromJson(Map<String, dynamic> j) => Habit(
         id: asString(j['id']),
@@ -137,6 +147,9 @@ class Habit {
         order: j['order'] == null ? null : asInt(j['order']),
         stats: j['stats'] is Map ? HabitStats.fromJson(asMap(j['stats'])) : HabitStats.empty(),
         checkIns: asMapList(j['checkIns']).map(HabitCheckIn.fromJson).toList(),
+        recent: j['recent'] is Map
+            ? asMap(j['recent']).map((String day, dynamic v) => MapEntry(day, asDouble(v)))
+            : null,
       );
 
   /// What is left of it on [today]: the tick of another day is not today's. The
@@ -180,5 +193,7 @@ class Habit {
         // for up to 1200 rows per habit. Emitted anyway so this stays a true
         // inverse rather than one that happens to work.
         'checkIns': checkIns.map((HabitCheckIn c) => c.toJson()).toList(),
+        // Left out, so that an answer merged over it keeps what was there.
+        if (recent != null) 'recent': recent,
       };
 }

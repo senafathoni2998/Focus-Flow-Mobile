@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/config.dart';
+import '../core/l10n.dart';
 import '../providers/auth_provider.dart';
 import '../providers/providers.dart';
 
@@ -15,16 +16,16 @@ Future<void> showServerUrlDialog(BuildContext context, WidgetRef ref) async {
       String? error;
       return StatefulBuilder(
         builder: (ctx, setState) => AlertDialog(
-          title: const Text('Server URL'),
+          title: Text(tr('Server URL')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'The origin of your FocusFlow backend (no /api path).\n'
-                '• Android emulator → http://10.0.2.2:3000\n'
-                '• Physical device → http://<your-computer-LAN-IP>:3000',
-                style: TextStyle(fontSize: 12),
+              Text(
+                tr('The origin of your FocusFlow backend (no /api path).\n'
+                    '• Android emulator → http://10.0.2.2:3000\n'
+                    '• Physical device → http://<your-computer-LAN-IP>:3000'),
+                style: const TextStyle(fontSize: 12),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -39,17 +40,17 @@ Future<void> showServerUrlDialog(BuildContext context, WidgetRef ref) async {
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Cancel'))),
             FilledButton(
               onPressed: () {
                 final value = controller.text.trim();
                 if (!AppConfig.isValidOrigin(value)) {
-                  setState(() => error = 'Enter a valid http(s) URL');
+                  setState(() => error = tr('Enter a valid http(s) URL'));
                   return;
                 }
                 Navigator.pop(ctx, value);
               },
-              child: const Text('Save'),
+              child: Text(tr('Save')),
             ),
           ],
         ),

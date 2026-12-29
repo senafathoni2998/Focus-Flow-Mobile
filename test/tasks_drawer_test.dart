@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:focusflow_mobile/core/token_storage.dart';
 import 'package:focusflow_mobile/features/tasks/tasks_drawer.dart';
 import 'package:focusflow_mobile/models/saved_filter.dart';
+import 'package:focusflow_mobile/models/task.dart';
 import 'package:focusflow_mobile/models/task_list.dart';
 import 'package:focusflow_mobile/providers/filter_provider.dart';
 import 'package:focusflow_mobile/providers/providers.dart';
@@ -37,11 +38,19 @@ class _NoTags extends TagsController {
   Future<void> load() async {}
 }
 
+class _OneTag extends TagsController {
+  _OneTag(super.ref);
+  @override
+  Future<void> load() async =>
+      state = AsyncValue<List<Tag>>.data(<Tag>[Tag(id: 'g1', name: 'shop')]);
+}
+
 void main() {
   Future<void> open(
     WidgetTester tester,
     List<SavedFilter> views, {
     List<TaskList> lists = const <TaskList>[],
+    TagsController Function(Ref ref) tags = _NoTags.new,
   }) async {
     tester.view.physicalSize = const Size(800, 2400); // the whole drawer at once
     tester.view.devicePixelRatio = 1;
@@ -51,7 +60,7 @@ void main() {
         tokenStorageProvider.overrideWithValue(_NobodySignedIn()),
         horizonCountsProvider.overrideWithValue(const <String, int>{}),
         allListsProvider.overrideWithValue(lists),
-        tagsControllerProvider.overrideWith((Ref ref) => _NoTags(ref)),
+        tagsControllerProvider.overrideWith(tags),
         savedFiltersControllerProvider.overrideWith((Ref ref) => _Views(ref, views)),
       ],
       child: const MaterialApp(home: Scaffold(body: TasksDrawer())),
@@ -116,5 +125,18 @@ void main() {
     app.read(taskFilterProvider.notifier).state = const TaskFilter(horizon: 'next7days', sort: 'due');
     await tester.pump();
     expect(standsOut(), isTrue);
+  });
+
+  // Holding a chip is not something a screen reader says, or anybody guesses.
+  testWidgets('a tag has a button to rename or delete it', (WidgetTester tester) async {
+    final SemanticsHandle semantics = tester.ensureSemantics();
+    await open(tester, <SavedFilter>[], tags: _OneTag.new);
+    final Finder edit = find.byTooltip('Edit tag shop');
+    expect(tester.getSemantics(edit), isSemantics(tooltip: 'Edit tag shop', hasTapAction: true));
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    expect(find.text('Edit tag'), findsOneWidget);
+    expect(find.text('Delete tag'), findsOneWidget);
+    semantics.dispose();
   });
 }

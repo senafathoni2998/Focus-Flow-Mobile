@@ -40,7 +40,7 @@ const Map<String, String> _addresses = <String, String>{
 ///
 /// The access token IS the account id, so two accounts can share one server.
 class FakeServer {
-  FakeServer._(this._http);
+  FakeServer._(this._http) : _port = _http.port;
 
   static Future<FakeServer> start() async {
     final FakeServer server =
@@ -55,8 +55,26 @@ class FakeServer {
     return server;
   }
 
-  final HttpServer _http;
-  String get base => 'http://127.0.0.1:${_http.port}';
+  HttpServer _http;
+  final int _port;
+  String get base => 'http://127.0.0.1:$_port';
+
+  /// Stop listening, so that no connection can be made at all. [reachable] takes a
+  /// request and hangs up on it, which leaves the phone not knowing what became of it.
+  Future<void> down() async {
+    await _http.close(force: true);
+    // Until the phone has seen the connections that it kept go.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+
+  Future<void> up() async {
+    _http = await HttpServer.bind(InternetAddress.loopbackIPv4, _port);
+    _http.listen((HttpRequest r) => unawaited(_serve(r)));
+  }
+
+  /// Like the server of now: what a renamed tag or a deleted list takes a task
+  /// through counts as a change of that task.
+  bool counts = false;
 
   /// Every request that got through, e.g. `GET /sync?since=…`.
   final List<String> asked = <String>[];
@@ -75,6 +93,33 @@ class FakeServer {
 
   /// Whether they can get a new one.
   bool refreshes = true;
+
+  /// One from before tasks could be taken back: it says nothing of `before` or
+  /// `trashId`.
+  bool old = false;
+
+  /// Passwords, 'secret' until changed, and how often each account has had its
+  /// tokens made void. A token is the account id, and after that `id#times`.
+  final Map<String, String> passwords = <String, String>{};
+  final Map<String, int> epochs = <String, int>{};
+
+  /// Answer a password with "too many tries".
+  bool tooMany = false;
+
+  String _token(String account) =>
+      epochs[account] == null ? account : '$account#${epochs[account]}';
+
+  /// What each account has set. None of it on an [old] server.
+  final Map<String, Row> settings = <String, Row>{};
+
+  /// What `GET /analytics` says of today.
+  int focusToday = 0;
+
+  /// What was deleted, by trash id: the task and its steps.
+  final Map<String, List<Row>> _trash = <String, List<Row>>{};
+
+  /// Answers by idempotency key, as they are kept for a request that is sent again.
+  final Map<String, (int, Object?)> _answered = <String, (int, Object?)>{};
 
   /// Answer `GET /sync` with this status instead, when set.
   int? syncFailsWith;
@@ -138,13 +183,19 @@ class FakeServer {
       if (r.uri.hasQuery) Uri.decodeQueryComponent(r.uri.query),
     ].join('?'));
     offsets.add(r.headers.value('x-utc-offset'));
-    final (int, Object?) answer = _answer(
-      (r.headers.value('authorization') ?? '').replaceFirst('Bearer ', ''),
-      r.method,
-      path,
-      r.uri.queryParameters,
-      sent.isEmpty ? <String, dynamic>{} : jsonDecode(sent) as Row,
-    );
+    final String? key = r.headers.value('idempotency-key');
+    final (int, Object?) answer = _answered[key] ??
+        _answer(
+          (r.headers.value('authorization') ?? '').replaceFirst('Bearer ', ''),
+          r.method,
+          path,
+          r.uri.queryParameters,
+          sent.isEmpty ? <String, dynamic>{} : jsonDecode(sent) as Row,
+        );
+    // As the server does it: a copy, and only of what worked.
+    if (key != null && answer.$1 < 300) {
+      _answered[key] = (answer.$1, jsonDecode(jsonEncode(answer.$2)));
+    }
 
     await _held.remove(path)?.future;
     if (!reachable || cut.contains(path)) return _hangUp(r);
@@ -159,7 +210,8 @@ class FakeServer {
       (await r.response.detachSocket(writeHeaders: false)).destroy();
 
   (int, Object?) _answer(
-      String account, String method, String path, Map<String, String> query, Row body) {
+      String token, String method, String path, Map<String, String> query, Row body) {
+    final String account = token.split('#').first;
     final List<String> parts = path.split('/').skip(1).toList();
     final String collection = _addresses[parts.first] ?? parts.first;
     final bool sessions = collection == 'focusSessions';
@@ -168,19 +220,61 @@ class FakeServer {
       final String id = body['email'] as String;
       return (200, <String, dynamic>{
         'user': <String, dynamic>{'id': id, 'email': id},
-        'accessToken': id,
-        'refreshToken': id,
+        'accessToken': _token(id),
+        'refreshToken': _token(id),
       });
     }
     if (path == '/auth/refresh') {
-      final Object? id = body['refreshToken'];
-      return refreshes
+      final String id = body['refreshToken'] as String;
+      return refreshes && id == _token(id.split('#').first)
           ? (200, <String, dynamic>{'accessToken': id, 'refreshToken': id})
           : (401, <String, dynamic>{'error': 'Sign in again'});
     }
-    if (expired.contains(account)) return (401, <String, dynamic>{'error': 'Unauthorized'});
+    if (expired.contains(account) || token != _token(account)) {
+      return (401, <String, dynamic>{'error': 'Unauthorized'});
+    }
+    if (path == '/auth/password') {
+      if (old) return (404, null);
+      if (tooMany) return (429, <String, dynamic>{'error': 'Too many requests'});
+      if (body['password'] != (passwords[account] ?? 'secret')) {
+        return (401, <String, dynamic>{'error': 'Invalid password'});
+      }
+      if (body['newPassword'] case final String next) passwords[account] = next;
+      epochs[account] = (epochs[account] ?? 0) + 1;
+      return (200, <String, dynamic>{
+        'user': <String, dynamic>{'id': account, 'email': account},
+        'accessToken': _token(account),
+        'refreshToken': _token(account),
+      });
+    }
     if (path == '/auth/me') {
-      return (200, <String, dynamic>{'user': <String, dynamic>{'id': account, 'email': account}});
+      if (method == 'PATCH') {
+        if (old) return (405, null);
+        settings[account] = <String, dynamic>{...?settings[account], ...body};
+      }
+      return (200, <String, dynamic>{
+        'user': <String, dynamic>{
+          'id': account,
+          'email': account,
+          if (!old) ...<String, dynamic>{
+            'focusMin': 25,
+            'shortBreakMin': 5,
+            'longBreakMin': 15,
+            'focusGoalMin': null,
+            ...?settings[account],
+          },
+        },
+      });
+    }
+    if (path == '/analytics') {
+      return (200, <String, dynamic>{
+        'tasks': <String, dynamic>{'total': 0, 'byStatus': <String, dynamic>{}},
+        'focusMinutesThisWeek': focusToday,
+        if (!old) ...<String, dynamic>{
+          'focusMinutesToday': focusToday,
+          'focusGoalMin': settings[account]?['focusGoalMin'],
+        },
+      });
     }
     if (path == '/reminders/due') {
       return (200, <String, dynamic>{'reminders': rows('reminders', account: account).toList()});
@@ -204,6 +298,7 @@ class FakeServer {
           ? (200, _changesSince(account, query['since']))
           : (syncFailsWith!, <String, dynamic>{'error': 'no'});
     }
+    if (parts.first == 'trash') return _restore(account, parts[1]);
     if (!_types.containsKey(collection)) return (404, <String, dynamic>{'error': 'no such page'});
     if (method == 'GET') {
       return (200, <String, dynamic>{
@@ -217,6 +312,25 @@ class FakeServer {
             ..removeWhere((String k, _) =>
                 const <String>['stats', 'progress', 'taskTotal', 'taskCompleted'].contains(k)),
         };
+    if (path == '/tasks/move') {
+      if (old) return (404, <String, dynamic>{'error': 'no such page'});
+      final List<Row> moves = (body['moves'] as List<dynamic>).cast<Row>();
+      for (final Row move in moves) {
+        if (row('tasks', move['id'] as String, account: account) == null) {
+          return (404, <String, dynamic>{'error': 'Task not found'});
+        }
+        put('tasks', <String, dynamic>{
+          ..._putOff(row('tasks', move['id'] as String, account: account)!, move['to']),
+          // As `startFor` does: the start stays as far before the date as it was.
+          ..._startAlong(row('tasks', move['id'] as String, account: account)!, move['to']),
+          'id': move['id'],
+          'dueDate': move['to'],
+        }, account: account);
+      }
+      return (200, <String, dynamic>{
+        'tasks': <Row>[for (final Row m in moves) row('tasks', m['id'] as String, account: account)!],
+      });
+    }
     final Object? list = body['listId'];
     if (collection == 'tasks' && list != null && row('lists', '$list', account: account) == null) {
       return (404, <String, dynamic>{'error': 'List not found'});
@@ -233,20 +347,85 @@ class FakeServer {
     final Row? existing = row(collection, parts[1], account: account);
     if (existing == null) return (404, <String, dynamic>{'error': 'Not found'});
     if (method == 'DELETE') {
+      String? trashId;
+      if (collection == 'tasks') {
+        final List<Row> gone = <Row>[existing];
+        for (int i = 0; i < gone.length; i++) {
+          gone.addAll(rows('tasks', account: account)
+              .where((Row t) => t['parentTaskId'] == gone[i]['id']));
+        }
+        _trash[trashId = 'trash${++_made}'] = <Row>[for (final Row t in gone) <String, dynamic>{...t}];
+        for (final Row step in gone.skip(1)) {
+          remove('tasks', step['id'] as String, account: account);
+        }
+      }
       remove(collection, parts[1], account: account);
       // Off the tasks that had it, WITHOUT counting them as changed: a label
       // deleted from a phone (`touchTasks` in tagService.ts), and up to v0.2.0 a
       // list or a goal too.
       for (final Row task in rows('tasks', account: account)) {
+        if (counts && (task['listId'] == parts[1] || task['goalId'] == parts[1])) {
+          task['updatedAt'] = _tick();
+        }
         (task['tags'] as List<dynamic>?)?.removeWhere((dynamic t) => (t as Row)['id'] == parts[1]);
         if (task['listId'] == parts[1]) task['listId'] = null;
         if (task['goalId'] == parts[1]) task['goalId'] = null;
       }
-      return (200, <String, dynamic>{'success': true});
+      return (200, <String, dynamic>{'success': true, if (!old && trashId != null) 'trashId': trashId});
+    }
+    if (collection == 'tasks' && parts.last == 'undo') {
+      final Row before = body;
+      if (existing['dueDate'] != (before['rolledTo'] as Row)['dueDate']) {
+        return (409, <String, dynamic>{'error': 'This task was changed in the meantime.'});
+      }
+      put('tasks', <String, dynamic>{'id': parts[1], 'dueDate': before['dueDate'], 'status': before['status']},
+          account: account);
+      return (200, written(parts[1]));
+    }
+    // Shown on another day than it is on: somebody else has finished it since.
+    if (collection == 'tasks' && parts.last == 'complete' && existing['recurrence'] != null) {
+      if (!old && query['on'] != null && query['on'] != existing['dueDate']) {
+        return (409, <String, dynamic>{'error': 'This was finished already. It is on Mon, Jan 4 now.'});
+      }
+    }
+    // A repeating task rolls on to the next day, unless that was the last time.
+    if (collection == 'tasks' && parts.last == 'complete' && existing['recurrence'] != null) {
+      final Row rule = existing['recurrence'] as Row;
+      if (rule['last'] != true) {
+        final DateTime due = DateTime.parse(existing['dueDate'] as String);
+        final String next =
+            DateTime.utc(due.year, due.month, due.day + 1).toIso8601String().substring(0, 10);
+        final Row before = <String, dynamic>{
+          'dueDate': existing['dueDate'],
+          'status': existing['status'],
+          'rolledTo': <String, dynamic>{'dueDate': next},
+        };
+        put('tasks', <String, dynamic>{'id': parts[1], 'dueDate': next}, account: account);
+        return (200, <String, dynamic>{'recurred': true, if (!old) 'before': before, ...written(parts[1])});
+      }
+      put('tasks', <String, dynamic>{'id': parts[1], 'status': 'completed'}, account: account);
+      return (200, <String, dynamic>{'recurred': false, ...written(parts[1])});
     }
     // POST /habits/:id/checkin, the one write that is answered with the figures.
     if (parts.last == 'checkin') {
       final Row stats = existing['stats'] as Row;
+      // A server that sends `recent` adds up the day that was named, and says what
+      // that does to "today" only if it was today.
+      if (existing['recent'] case final Map<String, dynamic> recent) {
+        final String date = body['date'] as String;
+        final num amount = (recent[date] as num? ?? 0) + (body['delta'] as num);
+        final Row next = <String, dynamic>{...recent, date: amount};
+        if (amount <= 0) next.remove(date);
+        final Row habit = existing
+          ..['recent'] = next
+          ..['stats'] = <String, dynamic>{
+            ...stats,
+            if (date == stats['day']) 'todayAmount': amount < 0 ? 0 : amount,
+            if (date == stats['day']) 'todayDone': amount >= 1,
+            'currentStreak': (stats['currentStreak'] as int) + 1,
+          };
+        return (200, <String, dynamic>{'habit': habit});
+      }
       final Row habit = existing
         ..['stats'] = <String, dynamic>{
           ...stats,
@@ -267,13 +446,75 @@ class FakeServer {
       );
       return (200, ticked ? written(parts[1]) : <String, dynamic>{'success': true});
     }
+    if (collection == 'tags' &&
+        rows('tags', account: account).any((Row t) => t['id'] != parts[1] && t['name'] == body['name'])) {
+      return (409, <String, dynamic>{'error': 'You already have a tag with that name'});
+    }
     // PATCH /tasks/:id
     final Object? expected = body['expectedUpdatedAt'];
     if (expected != null && (existing['updatedAt'] as String).compareTo(expected as String) > 0) {
       return (409, <String, dynamic>{'error': 'This task was changed somewhere else'});
     }
-    put(collection, <String, dynamic>{...body, 'id': parts[1]}, account: account);
+    put(collection, <String, dynamic>{
+      if (collection == 'tasks' && body['dueDate'] != null) ..._putOff(existing, body['dueDate']),
+      ...body,
+      'id': parts[1],
+    }, account: account);
+    // No task starts after it is due (`startBy` in dateInput.ts).
+    if (collection == 'tasks') {
+      final Row task = row('tasks', parts[1], account: account)!;
+      final Object? start = task['startDate'];
+      final Object? due = task['dueDate'];
+      if (start is String && due is String && due.isNotEmpty && start.compareTo(due) > 0) {
+        task['startDate'] = due;
+      }
+    }
+    // A task names its tags as they are now, without counting as changed for it.
+    if (collection == 'tags') {
+      for (final Row task in rows('tasks', account: account)) {
+        if (counts &&
+            body['name'] != null &&
+            ((task['tags'] as List<dynamic>?) ?? const <dynamic>[])
+                .any((dynamic t) => (t as Row)['id'] == parts[1])) {
+          task['updatedAt'] = _tick();
+        }
+        task['tags'] = <Row>[
+          for (final Row t in ((task['tags'] as List<dynamic>?) ?? const <dynamic>[]).cast<Row>())
+            t['id'] == parts[1] ? <String, dynamic>{...t, ...body} : t,
+        ];
+      }
+    }
     return (200, written(parts[1]));
+  }
+
+  /// Put off when it goes to a later day, and not put off when that is taken back.
+  Row _putOff(Row task, Object? to) {
+    final Object? from = task['dueDate'];
+    final int? times = task['postponed'] as int?;
+    if (times == null || from is! String || to is! String || to.isEmpty) return <String, dynamic>{};
+    final int by = to.compareTo(from);
+    if (by == 0) return <String, dynamic>{};
+    return <String, dynamic>{'postponed': by > 0 ? times + 1 : (times > 0 ? times - 1 : 0)};
+  }
+
+  Row _startAlong(Row task, Object? to) {
+    final Object? start = task['startDate'];
+    final Object? due = task['dueDate'];
+    if (start is! String || due is! String || to is! String) return <String, dynamic>{};
+    DateTime day(String s) => DateTime.parse('${s.substring(0, 10)}T00:00:00Z');
+    return <String, dynamic>{
+      'startDate': day(start).add(day(to).difference(day(due))).toIso8601String().substring(0, 10),
+    };
+  }
+
+  (int, Object?) _restore(String account, String trashId) {
+    final List<Row>? gone = _trash.remove(trashId);
+    if (gone == null) return (404, <String, dynamic>{'error': "This can't be undone any more."});
+    for (final Row task in gone) {
+      _tombstones[account]?.removeWhere((Row t) => t['entityId'] == task['id']);
+      put('tasks', <String, dynamic>{...task, 'updatedAt': _tick()}, account: account);
+    }
+    return (200, <String, dynamic>{'success': true, 'taskId': gone.first['id']});
   }
 
   Row _changesSince(String account, String? since) {

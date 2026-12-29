@@ -10,6 +10,7 @@ import '../../providers/filter_provider.dart';
 import '../../providers/goals_provider.dart';
 import '../../providers/today_provider.dart';
 import '../../widgets/common.dart';
+import '../../core/l10n.dart';
 
 class GoalsScreen extends ConsumerWidget {
   const GoalsScreen({super.key});
@@ -21,12 +22,13 @@ class GoalsScreen extends ConsumerWidget {
     // the AsyncValue is still consulted for its loading and error states.
     final overlaid = ref.watch(allGoalsProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('Goals')),
+      appBar: AppBar(title: Text(tr('Goals'))),
       floatingActionButton: FloatingActionButton(
+        heroTag: 'add goal',
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const GoalEditorScreen()),
         ),
-        tooltip: 'New goal',
+        tooltip: tr('New goal'),
         child: const Icon(Icons.add),
       ),
       body: state.when(
@@ -43,12 +45,12 @@ class GoalsScreen extends ConsumerWidget {
           return RefreshIndicator(
             onRefresh: () => ref.read(goalsControllerProvider.notifier).refresh(),
             child: goals.isEmpty
-                ? ListView(children: const [
-                    SizedBox(height: 120),
+                ? ListView(children: [
+                    const SizedBox(height: 120),
                     EmptyState(
                       icon: Icons.flag_outlined,
-                      title: 'No goals yet',
-                      subtitle: 'Set something to aim for — tap + to add a goal.',
+                      title: tr('No goals yet'),
+                      subtitle: tr('Set something to aim for — tap + to add a goal.'),
                     ),
                   ])
                 : ListView(
@@ -59,9 +61,9 @@ class GoalsScreen extends ConsumerWidget {
                         const SizedBox(height: 8),
                       ],
                       if (achieved.isNotEmpty) ...[
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(4, 12, 4, 8),
-                          child: Text('Achieved', style: TextStyle(fontWeight: FontWeight.bold)),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+                          child: Text(tr('Achieved'), style: const TextStyle(fontWeight: FontWeight.bold)),
                         ),
                         for (final g in achieved) ...[
                           _GoalCard(goal: g),
@@ -86,6 +88,7 @@ class _GoalCard extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final color = semanticColor(goal.color);
     final p = goal.progress;
+    final GoalPace? pace = p.pace;
     final DateTime? target = goal.targetDate;
     final int? daysLeft =
         target == null ? null : Dates.daysBetween(ref.watch(todayProvider), target);
@@ -106,7 +109,10 @@ class _GoalCard extends ConsumerWidget {
     }
 
     String subtitle() {
-      if (goal.isTasks) return '${goal.taskCompleted ?? 0}/${goal.taskTotal ?? 0} tasks';
+      if (goal.isTasks) {
+        return tr('{done}/{total} tasks',
+            {'done': goal.taskCompleted ?? 0, 'total': goal.taskTotal ?? 0});
+      }
       if (goal.isNumeric) {
         return '${_fmt(goal.currentValue)} / ${_fmt(goal.targetValue ?? 0)} ${goal.unit ?? ''}';
       }
@@ -138,7 +144,7 @@ class _GoalCard extends ConsumerWidget {
               Builder(builder: (_) {
                 final achieved = goal.status == 'achieved';
                 return IconButton(
-                  tooltip: achieved ? 'Reopen' : 'Mark achieved',
+                  tooltip: tr(achieved ? 'Reopen' : 'Mark achieved'),
                   icon: Icon(achieved ? Icons.emoji_events : Icons.emoji_events_outlined,
                       color: achieved ? color : scheme.outline),
                   onPressed: () =>
@@ -148,19 +154,40 @@ class _GoalCard extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: (p.percent / 100).clamp(0.0, 1.0),
-              minHeight: 8,
-              backgroundColor: scheme.surfaceContainer,
-              valueColor: AlwaysStoppedAnimation(color),
-            ),
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: LinearProgressIndicator(
+                  value: (p.percent / 100).clamp(0.0, 1.0),
+                  minHeight: 8,
+                  backgroundColor: scheme.surfaceContainerHighest,
+                  valueColor: AlwaysStoppedAnimation(color),
+                ),
+              ),
+              // Where it would be today to be in time.
+              if (pace != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: -3,
+                  bottom: -3,
+                  child: Align(
+                    alignment: Alignment(pace.expected / 50 - 1, 0),
+                    child: Container(
+                        key: const ValueKey<String>('expected'),
+                        width: 2,
+                        color: scheme.onSurface),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(height: 8),
           Row(
             children: [
-              Text('${p.percent}%', style: TextStyle(fontWeight: FontWeight.bold, color: color)),
+              Text('${p.percent}%',
+                  style: TextStyle(fontWeight: FontWeight.bold, color: scheme.onSurface)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(subtitle(),
@@ -176,19 +203,24 @@ class _GoalCard extends ConsumerWidget {
                 ),
             ],
           ),
+          if (pace != null) ...[
+            const SizedBox(height: 2),
+            Text(_paceLine(pace),
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+          ],
           if (!goal.isTasks) ...[
             const SizedBox(height: 4),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 IconButton.filledTonal(
-                  visualDensity: VisualDensity.compact,
+                  tooltip: tr('Decrease {name}', {'name': goal.title}),
                   onPressed: () => run(() => ctrl.adjustProgress(goal.id, goal.isNumeric ? -1 : -10)),
                   icon: const Icon(Icons.remove),
                 ),
                 const SizedBox(width: 8),
                 IconButton.filledTonal(
-                  visualDensity: VisualDensity.compact,
+                  tooltip: tr('Increase {name}', {'name': goal.title}),
                   onPressed: () => run(() => ctrl.adjustProgress(goal.id, goal.isNumeric ? 1 : 10)),
                   icon: const Icon(Icons.add),
                 ),
@@ -200,10 +232,25 @@ class _GoalCard extends ConsumerWidget {
     );
   }
 
+  String _paceLine(GoalPace pace) {
+    if (pace.behind == 0) return tr('on pace');
+    final String behind = goal.isTasks
+        ? tr.count(pace.behind, '1 task behind', '{n} tasks behind')
+        : !goal.isNumeric
+            ? tr('{n}% behind', {'n': pace.behind})
+            : goal.unit == null || goal.unit!.isEmpty
+                ? tr('{n} behind', {'n': pace.behind})
+                : tr('{n} {unit} behind', {'n': pace.behind, 'unit': goal.unit});
+    final DateTime? by = Dates.parse(pace.doneBy);
+    return by == null
+        ? behind
+        : tr('{behind}, done by {day} at this pace', {'behind': behind, 'day': tr.day(by)});
+  }
+
   String _deadline(int days) {
-    if (days < 0) return '${-days}d overdue';
-    if (days == 0) return 'Due today';
-    return '${days}d left';
+    if (days < 0) return tr('{n}d overdue', {'n': -days});
+    if (days == 0) return tr('Due today');
+    return tr('{n}d left', {'n': days});
   }
 
   String _fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
@@ -271,12 +318,12 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
   Future<void> _save() async {
     final title = _title.text.trim();
     if (title.isEmpty) {
-      showError(context, 'Title is required');
+      showError(context, tr('Title is required'));
       return;
     }
     final target = readNumber(_target.text);
     if (_progressType == 'numeric' && (target == null || target <= 0)) {
-      showError(context, 'Enter a positive target value');
+      showError(context, tr('Enter a positive target value'));
       return;
     }
     final body = <String, dynamic>{
@@ -315,7 +362,8 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
   }
 
   Future<void> _delete() async {
-    final ok = await confirmDialog(context, title: 'Delete goal?', message: 'Linked tasks are kept.');
+    final ok = await confirmDialog(context,
+        title: tr('Delete goal?'), message: tr('Linked tasks are kept.'));
     if (!ok) return;
     try {
       await ref.read(goalsControllerProvider.notifier).delete(widget.goal!.id);
@@ -332,8 +380,8 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
     // Delete button already has.
     final ok = await confirmDialog(
       context,
-      title: 'Archive goal?',
-      message: 'It will be hidden from your goals list. You can restore it from the web app.',
+      title: tr('Archive goal?'),
+      message: tr('It will be hidden from your goals list. You can restore it from the web app.'),
     );
     if (!ok) return;
     try {
@@ -348,11 +396,11 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(_isEdit ? 'Edit goal' : 'New goal'),
+        title: Text(tr(_isEdit ? 'Edit goal' : 'New goal')),
         actions: [
           if (_isEdit) ...[
-            IconButton(tooltip: 'Archive', onPressed: _archive, icon: const Icon(Icons.archive_outlined)),
-            IconButton(tooltip: 'Delete', onPressed: _delete, icon: const Icon(Icons.delete_outline)),
+            IconButton(tooltip: tr('Archive'), onPressed: _archive, icon: const Icon(Icons.archive_outlined)),
+            IconButton(tooltip: tr('Delete'), onPressed: _delete, icon: const Icon(Icons.delete_outline)),
           ],
         ],
       ),
@@ -362,17 +410,17 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
           TextField(
             controller: _title,
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(labelText: 'Goal title'),
+            decoration: InputDecoration(labelText: tr('Goal title')),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _desc,
             minLines: 2,
             maxLines: 4,
-            decoration: const InputDecoration(labelText: 'Notes'),
+            decoration: InputDecoration(labelText: tr('Notes')),
           ),
           const SizedBox(height: 20),
-          _label('Icon'),
+          _label(tr('Icon')),
           Wrap(
             spacing: 6,
             runSpacing: 6,
@@ -390,7 +438,7 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
             }).toList(),
           ),
           const SizedBox(height: 20),
-          _label('Color'),
+          _label(tr('Color')),
           Wrap(
             spacing: 10,
             children: kSemanticColors.map((c) {
@@ -406,14 +454,15 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
             }).toList(),
           ),
           const SizedBox(height: 20),
-          _label('Track progress by'),
+          _label(tr('Track progress by')),
           DropdownButtonFormField<String>(
             initialValue: _progressType,
             decoration: const InputDecoration(),
-            items: const [
-              DropdownMenuItem(value: 'manual', child: Text('Manual percentage')),
-              DropdownMenuItem(value: 'numeric', child: Text('A number (e.g. 10 books)')),
-              DropdownMenuItem(value: 'tasks', child: Text('Linked tasks')),
+            isExpanded: true, // or a long one runs off the screen
+            items: [
+              DropdownMenuItem(value: 'manual', child: Text(tr('Manual percentage'))),
+              DropdownMenuItem(value: 'numeric', child: Text(tr('A number (e.g. 10 books)'))),
+              DropdownMenuItem(value: 'tasks', child: Text(tr('Linked tasks'))),
             ],
             onChanged: (v) => setState(() => _progressType = v ?? 'manual'),
           ),
@@ -425,14 +474,14 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
                   child: TextField(
                     controller: _target,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Target'),
+                    decoration: InputDecoration(labelText: tr('Target')),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: TextField(
                     controller: _unit,
-                    decoration: const InputDecoration(labelText: 'Unit'),
+                    decoration: InputDecoration(labelText: tr('Unit')),
                   ),
                 ),
               ],
@@ -442,7 +491,7 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
             const SizedBox(height: 12),
             Row(
               children: [
-                const Text('Progress: '),
+                Text(tr('Progress: ')),
                 Expanded(
                   child: Slider(
                     value: _manualProgress.toDouble(),
@@ -460,19 +509,19 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                'Progress is derived from tasks you assign to this goal.',
+                tr('Progress is derived from tasks you assign to this goal.'),
                 style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
               ),
             ),
           const SizedBox(height: 20),
-          _label('Deadline'),
+          _label(tr('Deadline')),
           Row(
             children: [
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: _pickDate,
                   icon: const Icon(Icons.event),
-                  label: Text(_targetDate != null ? Dates.dayLabel(_targetDate!) : 'No deadline'),
+                  label: Text(_targetDate != null ? Dates.dayLabel(_targetDate!) : tr('No deadline')),
                 ),
               ),
               if (_targetDate != null)
@@ -487,7 +536,7 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
           onPressed: _saving ? null : _save,
           child: _saving
               ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2))
-              : Text(_isEdit ? 'Save changes' : 'Create goal'),
+              : Text(tr(_isEdit ? 'Save changes' : 'Create goal')),
         ),
       ),
     );

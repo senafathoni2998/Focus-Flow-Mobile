@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/api_client.dart';
 import '../core/api_exception.dart';
+import '../core/json.dart';
+import '../data/auth_repository.dart';
 import '../core/notifications.dart';
 import '../core/offline/queue_flusher.dart';
 import '../models/user.dart';
@@ -34,6 +37,11 @@ class AuthState {
 
 class AuthController extends StateNotifier<AuthState> {
   AuthController(this._ref) : super(const AuthState(status: AuthStatus.unknown)) {
+    addListener((AuthState now) {
+      // Signed in without a profile says nothing about the settings.
+      if (now.isAuthenticated && now.user == null) return;
+      _ref.read(focusSettingsProvider.notifier).state = now.user?.focus ?? const FocusSettings();
+    }, fireImmediately: false);
     _bootstrap();
   }
 
@@ -113,6 +121,8 @@ class AuthController extends StateNotifier<AuthState> {
     _ref.invalidate(savedFiltersControllerProvider);
     _ref.invalidate(dashboardControllerProvider);
     _ref.invalidate(taskFilterProvider);
+    _ref.invalidate(refusedLinesProvider);
+    _ref.invalidate(shellTabProvider);
   }
 
   /// Drop what is only on this phone and can't be loaded again: the conversation
@@ -155,6 +165,8 @@ class AuthController extends StateNotifier<AuthState> {
     resetSession();
     _scopeCache(session.user.id);
     state = AuthState(status: AuthStatus.authenticated, user: session.user);
+    // Signing in says who, and not how they like things.
+    unawaited(refreshUser());
   }
 
   /// Unsent writes that would be lost by signing out. The caller MUST show
@@ -216,6 +228,38 @@ class AuthController extends StateNotifier<AuthState> {
     await logout(discardUnsent: true);
   }
 
+  /// Needs a connection, and throws without one.
+  Future<void> saveProfile(Map<String, dynamic> body) async {
+    final AuthState asked = state;
+    final AuthRepository repo = _ref.read(authRepositoryProvider);
+    final Map<String, dynamic> me = await repo.updateMe(body);
+    // Not if somebody else is here by now.
+    if (!mounted || !state.isAuthenticated || state.user?.id != asked.user?.id) return;
+    state = AuthState(status: AuthStatus.authenticated, user: User.fromJson(asMap(me['user'])));
+    await repo.keepCopy(me);
+  }
+
+  /// Needs a connection, and throws without one. See [AuthRepository.changePassword].
+  Future<void> changePassword(String password, String? newPassword) async {
+    final ApiClient api = _ref.read(apiClientProvider);
+    final AuthRepository repo = _ref.read(authRepositoryProvider);
+    final QueueFlusher queue = _ref.read(queueFlusherProvider);
+    final String? account = queue.account;
+    // Or a change on its way goes out with a token that no longer counts.
+    queue.pauseForAuth();
+    try {
+      await api.replacingTokens(() async {
+        final AuthSession session = await repo.changePassword(password, newPassword);
+        if (queue.account != account) return; // signed out meanwhile
+        await _ref.read(tokenStorageProvider).saveTokens(
+            access: session.tokens.accessToken, refresh: session.tokens.refreshToken);
+      });
+    } finally {
+      // Goes on with what has been waiting.
+      if (account != null && queue.account == account) unawaited(queue.setScope(account));
+    }
+  }
+
   /// Invoked by the API client when a token refresh fails mid-session.
   void onSessionExpired() {
     if (state.status != AuthStatus.unauthenticated) {
@@ -229,14 +273,15 @@ class AuthController extends StateNotifier<AuthState> {
     }
   }
 
-  /// Re-fetch the profile when bootstrap opened the app optimistically without one.
+  /// Fetch the profile again: the settings in it may have been changed on the web,
+  /// and bootstrap may have opened the app optimistically without one.
   ///
   /// `me()` was only ever called from _bootstrap, so a backend that was restarting
   /// at cold start (502, not 401) left `user: null` for the whole process: Settings
   /// showed "FocusFlow user" with a blank email and the dashboard greeted "Hi 👋".
   Future<void> refreshUser() async {
     final asked = state;
-    if (asked.status != AuthStatus.authenticated || asked.user != null) return;
+    if (asked.status != AuthStatus.authenticated) return;
     try {
       final user = await _ref.read(authRepositoryProvider).me();
       // Not if they signed out meanwhile, whoever has signed in since.

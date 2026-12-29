@@ -2,10 +2,11 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 
 import '../models/task.dart';
 import 'date_format.dart';
+import 'l10n.dart';
+import 'today.dart';
 
 /// What the home-screen widget shows.
 ///
@@ -27,7 +28,11 @@ class WidgetSnapshot {
   /// When this snapshot was taken. Shown verbatim, because the widget is only
   /// ever as fresh as the last time the app had the data — implying it is live
   /// would be a lie the user cannot check.
-  String get updatedLabel => 'Updated ${DateFormat('MMM d, HH:mm').format(takenAt)}';
+  String get updatedLabel => tr('Updated {time}', {'time': tr.stamp(takenAt)});
+
+  /// The first line of the widget. Android cannot know which language was chosen.
+  String get headline =>
+      count == 0 ? tr('Nothing due today') : tr('{n} due today', {'n': count});
 
   /// Whether [other] says the same about the same day.
   bool sameAs(WidgetSnapshot? other) =>
@@ -38,6 +43,7 @@ class WidgetSnapshot {
 
   String toJson() => jsonEncode({
         'count': count,
+        'headline': headline,
         'titles': titles,
         'updatedLabel': updatedLabel,
       });
@@ -49,21 +55,12 @@ const int kWidgetTitleSlots = 3;
 /// Pick what the widget should say, from the full task list.
 ///
 /// Pure and separately tested: this is the entire content of the widget, and it
-/// has to agree with what the Today smart list shows — a widget that disagrees
+/// has to agree with what the Today page shows — a widget that disagrees
 /// with the app it belongs to is worse than no widget.
 WidgetSnapshot buildWidgetSnapshot(List<Task> tasks, DateTime now) {
-  final endOfToday = DateTime(now.year, now.month, now.day + 1);
-
-  final due = tasks
-      .where((t) =>
-          // Subtasks surface inside their parent, never as their own row.
-          t.parentTaskId == null &&
-          !t.isTerminal &&
-          t.dueDate != null &&
-          t.dueDate!.isBefore(endOfToday))
-      .toList()
-    // Overdue first, then by due date — the same ordering the Today list uses.
-    ..sort((a, b) => a.dueDate!.compareTo(b.dueDate!));
+  // What the Today page lists, in its order.
+  final DayPlan plan = planFor(DateTime(now.year, now.month, now.day), tasks);
+  final List<Task> due = <Task>[...plan.overdue, ...plan.today];
 
   return WidgetSnapshot(
     count: due.length,
@@ -83,6 +80,9 @@ class HomeWidgetService {
   /// Whether [_last] was sent, or only stands for not knowing what is there.
   bool _sent = false;
 
+  /// The language of what was sent.
+  String? _language;
+
   /// Send [snapshot] unless it is identical to the last one. Without one the
   /// widget asks to open the app, as it does before the first.
   ///
@@ -90,7 +90,12 @@ class HomeWidgetService {
   /// pixels; the time is excluded from the comparison so a redraw only happens
   /// when the CONTENT changed, or the day.
   Future<void> push(WidgetSnapshot? snapshot) async {
-    if (_sent && (snapshot == null ? _last == null : snapshot.sameAs(_last))) return;
+    if (_sent &&
+        _language == tr.code &&
+        (snapshot == null ? _last == null : snapshot.sameAs(_last))) {
+      return;
+    }
+    _language = tr.code;
     _last = snapshot;
     _sent = true;
 

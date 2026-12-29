@@ -93,7 +93,18 @@ class ApiClient {
           // request, and that it was refused says nothing about their session.
           bool sameAccount() => req.extra['account'] == _account;
 
-          if (status == 401 && !isAuthCall && !alreadyRetried && sameAccount()) {
+          // A password typed wrong says nothing about the session, and to ask
+          // again would count as a second try.
+          final Object? answered = e.response?.data;
+          final bool wrongPassword = req.extra['password'] == true &&
+              answered is Map &&
+              answered['error'] == 'Invalid password';
+
+          if (status == 401 &&
+              !isAuthCall &&
+              !wrongPassword &&
+              !alreadyRetried &&
+              sameAccount()) {
             // If a concurrent request already refreshed the token, just retry with
             // the current one instead of refreshing again (avoids a stampede).
             final current = await storage.getAccessToken();
@@ -149,6 +160,19 @@ class ApiClient {
   /// Single-flight guard: concurrent 401s share one refresh instead of racing.
   Future<_RefreshOutcome>? _inFlightRefresh;
 
+  bool _replacing = false;
+
+  /// Run [work], which makes the server refuse the tokens held here and stores new
+  /// ones. A refusal in the meantime does not mean that the session is over.
+  Future<T> replacingTokens<T>(Future<T> Function() work) async {
+    _replacing = true;
+    try {
+      return await work();
+    } finally {
+      _replacing = false;
+    }
+  }
+
   /// Retry a request with a (possibly refreshed) token, marking it so it won't
   /// loop back into the refresh branch.
   Future<void> _retryWith(
@@ -200,7 +224,12 @@ class ApiClient {
       final s = err.response?.statusCode;
       // A 4xx means the refresh token itself is bad → sign out. No response (or a
       // 5xx) is a transient/network failure → keep the session, don't sign out.
-      if (s != null && s >= 400 && s < 500) return _RefreshOutcome.authFailed;
+      // Unless the tokens are being replaced just now, or have been since.
+      if (s != null && s >= 400 && s < 500) {
+        return _replacing || await storage.getRefreshToken() != refresh
+            ? _RefreshOutcome.networkError
+            : _RefreshOutcome.authFailed;
+      }
       return _RefreshOutcome.networkError;
     } catch (_) {
       return _RefreshOutcome.networkError;
@@ -296,6 +325,7 @@ class ApiClient {
     bool skipAuth = false,
     String? idempotencyKey,
     Duration? patience,
+    bool password = false,
   }) async {
     try {
       final r = await _dio.post<dynamic>(
@@ -303,7 +333,10 @@ class ApiClient {
         data: body,
         options: Options(
           receiveTimeout: patience,
-          extra: skipAuth ? {'skipAuth': true} : null,
+          extra: <String, dynamic>{
+            if (skipAuth) 'skipAuth': true,
+            if (password) 'password': true,
+          },
           headers: idempotencyKey == null
               ? null
               : {_idempotencyHeader: idempotencyKey},

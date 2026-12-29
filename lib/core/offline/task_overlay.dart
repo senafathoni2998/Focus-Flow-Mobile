@@ -1,4 +1,6 @@
 import '../../models/task.dart';
+import '../date_format.dart';
+import '../recurrence.dart';
 import 'queue_op.dart';
 
 /// Folds pending writes over the last thing the server said.
@@ -16,6 +18,27 @@ import 'queue_op.dart';
 
 /// What the row badge shows.
 enum PendingState { queued, sending, failed }
+
+/// The rule that the server will make of what a request says in `recurrence`.
+Map<String, dynamic>? _ruleJson(Object? raw) {
+  final Repeat? r = Repeat.of(raw);
+  if (r == null) return null;
+  return <String, dynamic>{...r.toJson(), 'count': r.times, 'completedCount': 0};
+}
+
+/// One of a series that moves takes its start along.
+Map<String, dynamic> _moved(Map<String, dynamic> row, Object? to) {
+  final DateTime? start = Dates.parse(row['startDate']);
+  final DateTime? due = Dates.parse(row['dueDate']);
+  final DateTime? next = Dates.parse(to);
+  return <String, dynamic>{
+    ...row,
+    'dueDate': to,
+    if (start != null && due != null && next != null)
+      'startDate': Dates.ymd(
+          DateTime(start.year, start.month, start.day + Dates.daysBetween(due, next))),
+  };
+}
 
 /// Build the task JSON the server would have returned for a create body.
 ///
@@ -58,9 +81,7 @@ Map<String, dynamic> taskJsonFromCreateBody(
             .map((String n) => <String, dynamic>{'id': n, 'name': n, 'color': null})
             .toList()
         : <Map<String, dynamic>>[],
-    'recurrence': rawRecurrence is String
-        ? <String, dynamic>{'freq': rawRecurrence, 'interval': null}
-        : null,
+    'recurrence': _ruleJson(rawRecurrence),
     'reminders': rawReminders is List
         ? rawReminders
             .whereType<String>()
@@ -90,6 +111,8 @@ Map<String, dynamic> applyPatchToTaskJson(
   }
   if (body.containsKey('description')) out['description'] = body['description'];
   if (body.containsKey('priority') && body['priority'] is String) {
+    // The rank goes with the word, and the one held is that of the old word.
+    if (body['priority'] != out['priority']) out['priorityRank'] = null;
     out['priority'] = body['priority'];
   }
   if (body.containsKey('status') && body['status'] is String) {
@@ -133,9 +156,16 @@ Map<String, dynamic> applyPatchToTaskJson(
 
   if (body.containsKey('recurrence')) {
     final Object? raw = body['recurrence'];
-    out['recurrence'] = raw is String
-        ? <String, dynamic>{'freq': raw, 'interval': null}
-        : null;
+    final Object? had = out['recurrence'];
+    // The server takes the word of the rule it has as no change to it.
+    if (raw is! String || had is! Map || had['freq'] != raw) out['recurrence'] = _ruleJson(raw);
+  }
+
+  // It starts no later than it is due.
+  if (body.containsKey('dueDate') || body.containsKey('startDate')) {
+    final DateTime? start = Dates.parse(out['startDate']);
+    final DateTime? due = Dates.parse(out['dueDate']);
+    if (start != null && due != null && start.isAfter(due)) out['startDate'] = out['dueDate'];
   }
 
   return out;
@@ -208,6 +238,13 @@ List<Task> applyQueue(
           final Map<String, dynamic>? body = op.body;
           if (i < 0 || body == null) break;
           rows[i] = applyPatchToTaskJson(rows[i], body);
+          // As the server does it: finished when it first became so.
+          if (body['status'] == 'completed') {
+            rows[i]['completedAt'] ??=
+                DateTime.fromMillisecondsSinceEpoch(op.createdAtMs).toUtc().toIso8601String();
+          } else if (body['status'] is String) {
+            rows[i]['completedAt'] = null;
+          }
         }
 
       case OpKind.completeTask:
@@ -237,6 +274,40 @@ List<Task> applyQueue(
           // the same rule the old optimistic delete used.
           rows.removeWhere(
               (Map<String, dynamic> r) => r['parentTaskId'] == goneId);
+        }
+
+      case OpKind.moveTask:
+        {
+          if (isDead) break; // still on its old day
+          final int i = indexOf(op.target);
+          if (i < 0) break;
+          rows[i] = _moved(rows[i], op.body?['to']);
+        }
+
+      case OpKind.reopenTask:
+        {
+          if (isDead) break;
+          final int i = indexOf(op.target);
+          final Map<String, dynamic>? body = op.body;
+          if (i < 0 || body == null) break;
+          rows[i] = <String, dynamic>{
+            ...applyPatchToTaskJson(
+                rows[i], <String, dynamic>{'status': body['status'], 'dueDate': body['dueDate']}),
+            'completedAt': null,
+          };
+        }
+
+      case OpKind.restoreTask:
+        {
+          if (isDead) break; // still deleted
+          // As they were when they were deleted: the server may have dropped
+          // them by now.
+          final Object? gone = op.body?['rows'];
+          if (gone is! List) break;
+          for (final Object? row in gone) {
+            if (row is! Map || indexOf('${row['id']}') >= 0) continue;
+            rows.add(Map<String, dynamic>.from(row));
+          }
         }
 
       case OpKind.createList:
@@ -280,7 +351,7 @@ Map<String, PendingState> pendingStateByEntityId(
     // One map per entity. Tasks and lists have separate id namespaces, so a
     // single flat map would put a list id where a task lookup could find it.
     if (op.entity != entity) return;
-    final String id = op.assigns ?? op.target;
+    final String id = op.isCreate ? op.assigns ?? '' : op.target;
     if (id.isEmpty) return;
     // `failed` outranks `sending`, which outranks `queued`: a row with one dead
     // op and one waiting op is a problem the user needs to see.

@@ -25,7 +25,8 @@ class _RecordingTasks extends TasksController {
   final List<Map<String, dynamic>> saved;
 
   @override
-  Future<SubmitOutcome> delete(String id) => throw ApiException('This step cannot go');
+  TaskChange remove(String id) =>
+      TaskChange(Future<Changed>.error(ApiException('This step cannot go')), () async {});
 
   /// What the next create waits for, when set. It may be told to fail.
   Completer<void>? answer;
@@ -222,6 +223,55 @@ void main() {
     expect((saved.single['basedOn'] as DateTime).toUtc(), DateTime.utc(2026, 12, 27, 9));
   });
 
+  group('the date and the reminders', () {
+    final Task water = Task.fromJson(<String, dynamic>{
+      'id': 't1',
+      'title': 'Water the plants',
+      'dueDate': '2026-12-29',
+      'recurrence': <String, dynamic>{'freq': 'daily'},
+      'reminders': <Map<String, dynamic>>[
+        <String, dynamic>{'id': 'm1', 'triggerAt': DateTime(2026, 12, 29, 9, 0, 37).toUtc().toIso8601String()},
+      ],
+    });
+    Future<void> save(WidgetTester tester) async {
+      await tester.tap(find.text('Save changes'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('are only sent when they were changed', (WidgetTester tester) async {
+      // Finished without a signal, it goes on to its next day first. An old date that
+      // was sent along brought it back, and its reminders with it.
+      await open(tester, task: water);
+      await tester.enterText(field('Title').first, 'Water the ferns');
+      await save(tester);
+      expect(saved.single['title'], 'Water the ferns');
+      expect(saved.single.keys, isNot(contains('dueDate')));
+      expect(saved.single.keys, isNot(contains('reminders')));
+    });
+
+    testWidgets('are left alone by a rule that does not move the date', (WidgetTester tester) async {
+      await open(tester, task: water);
+      await tester.tap(find.text('Count from the day it is finished'));
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved.single.keys, contains('recurrence'));
+      expect(saved.single.keys, isNot(contains('dueDate')));
+      expect(saved.single.keys, isNot(contains('reminders')));
+    });
+
+    testWidgets('go to another day together', (WidgetTester tester) async {
+      await open(tester, task: water);
+      await tester.tap(find.byIcon(Icons.event));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('31'));
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved.single['dueDate'], '2026-12-31');
+      expect(saved.single['reminders'], <String>[DateTime(2026, 12, 31, 9, 0, 37).toUtc().toIso8601String()]);
+    });
+  });
+
   final TaskList work = TaskList(id: 'l1', name: 'Work');
 
   Task milk({String? listId}) =>
@@ -383,6 +433,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byType(FloatingActionButton));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('All details'));
+      await tester.pumpAndSettle();
       expect(find.text('Inbox'), findsOneWidget);
       await tester.enterText(field('Title'), 'Write the report');
       await tester.tap(find.text('Create task'));
@@ -426,10 +478,53 @@ void main() {
 
       await tester.tap(find.byType(FloatingActionButton));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('All details'));
+      await tester.pumpAndSettle();
       await tester.enterText(field('Title'), 'Write the report');
       await tester.tap(find.text('Create task'));
       await tester.pumpAndSettle();
       expect(saved.single['listId'], 'l1');
     });
+  });
+
+  // The form is a lazy list: what has been scrolled far enough away is built anew.
+  testWidgets('a wrong number is still there after it was scrolled away and back',
+      (WidgetTester tester) async {
+    await open(tester,
+        task: Task.fromJson(<String, dynamic>{
+          'id': 't1',
+          'title': 'Water the plants',
+          'dueDate': '2026-12-28',
+          'recurrence': <String, dynamic>{'freq': 'daily'},
+        }));
+    tester.view.physicalSize = const Size(400, 500);
+    await tester.pumpAndSettle();
+    final Finder every = find.widgetWithText(TextField, 'Every how many days');
+    final Finder form = find.byType(ListView).first;
+    Future<void> scrollTo(Finder what, double by) async {
+      await tester.scrollUntilVisible(what, by,
+          scrollable: find.descendant(of: form, matching: find.byType(Scrollable)).first);
+      await tester.pumpAndSettle();
+    }
+
+    await scrollTo(every, 200);
+    await tester.enterText(every, '0');
+    await tester.pump();
+    FocusManager.instance.primaryFocus?.unfocus(); // or the field is kept
+    await tester.pump();
+    await tester.drag(form, const Offset(0, 3000));
+    await tester.pumpAndSettle();
+    await tester.drag(form, const Offset(0, -3000));
+    await tester.pumpAndSettle();
+    await scrollTo(find.text('Save changes'), 200);
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check the numbers under Repeat.'), findsOneWidget);
+    expect(saved, isEmpty);
+    await scrollTo(every, -100);
+
+    // Save must not be refused for something that is nowhere to be seen.
+    expect(tester.widget<TextField>(every).controller!.text, '0');
+    expect(find.text('1 to 99'), findsOneWidget);
   });
 }

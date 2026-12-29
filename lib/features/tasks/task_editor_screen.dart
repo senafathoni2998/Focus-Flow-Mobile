@@ -1,17 +1,25 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants.dart';
 import '../../core/date_format.dart';
+import '../../core/recurrence.dart';
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/lists_provider.dart';
 import '../../providers/tags_provider.dart';
+import '../../providers/today_provider.dart';
 import '../../core/offline/queue_flusher.dart';
 import '../../core/offline/queue_op.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
+import 'repeat_fields.dart';
+import 'task_actions.dart';
+import '../../core/l10n.dart';
 
 /// Create or edit a task. Passing [task] switches to edit mode (adds the subtasks
 /// section + a delete action).
@@ -19,12 +27,13 @@ class TaskEditorScreen extends ConsumerStatefulWidget {
   const TaskEditorScreen({
     super.key,
     this.task,
-    this.presetListId,
+    this.preset,
     this.presetTitle,
     this.presetDescription,
   });
   final Task? task;
-  final String? presetListId;
+  /// What quick add has read of a new task, as the body that it would have sent.
+  final Map<String, dynamic>? preset;
   /// Prefilled when a new task starts from somewhere else — currently the
   /// Android share sheet. Ignored when editing an existing task.
   final String? presetTitle;
@@ -45,7 +54,11 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   DateTime? _dueDate;
   String? _listId; // null = Inbox
   String? _goalId;
-  String? _recurrence; // null = none
+  Repeat? _repeat; // null = none
+  /// As the task had it, to send the rule only when it was changed.
+  Repeat? _repeatWas;
+  bool _repeatWrong = false;
+  DateTime? _startDate;
   final List<String> _tags = [];
   final List<DateTime> _reminders = [];
   bool _saving = false;
@@ -56,15 +69,20 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   void initState() {
     super.initState();
     final t = widget.task;
-    _title = TextEditingController(text: t?.title ?? widget.presetTitle ?? '');
+    final preset = widget.preset ?? const <String, dynamic>{};
+    _title = TextEditingController(
+        text: t?.title ?? preset['title'] as String? ?? widget.presetTitle ?? '');
     _desc = TextEditingController(text: t?.description ?? widget.presetDescription ?? '');
-    _priority = t?.priority ?? 'medium';
-    _dueDate = t?.dueDate;
-    _listId = t?.listId ?? widget.presetListId;
+    _priority = t?.priority ?? preset['priority'] as String? ?? 'medium';
+    _dueDate = t?.dueDate ?? Dates.parse(preset['dueDate']);
+    _listId = t?.listId ?? preset['listId'] as String?;
     _goalId = t?.goalId;
-    _recurrence = t?.recurrence?.freq;
-    _tags.addAll((t?.tags ?? []).map((e) => e.name));
-    _reminders.addAll((t?.reminders ?? []).map((e) => e.triggerAt));
+    _repeatWas = t?.recurrence?.repeat;
+    _repeat = _repeatWas ?? Repeat.of(preset['recurrence']);
+    _startDate = t?.startDate;
+    _tags.addAll(t?.tags.map((e) => e.name) ?? (preset['tags'] as List<String>? ?? const []));
+    _reminders.addAll(t?.reminders.map((e) => e.triggerAt) ??
+        (preset['reminders'] as List<String>? ?? const []).map((e) => Dates.parse(e)!));
     final queue = ref.read(queueFlusherProvider);
     final account = queue.account;
     _stillMine = () => queue.account == account;
@@ -87,7 +105,46 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
       firstDate: DateTime(now.year - 2),
       lastDate: DateTime(now.year + 5),
     );
-    if (picked != null) setState(() => _dueDate = DateTime(picked.year, picked.month, picked.day));
+    if (picked != null) setState(() => _setDue(DateTime(picked.year, picked.month, picked.day)));
+  }
+
+  /// A task that repeats on certain days is due on one of them, and no task starts
+  /// after it is due.
+  void _setDue(DateTime? day) {
+    final DateTime? was = _dueDate;
+    _dueDate = day == null ? null : firstDayOf(_repeat?.byWeekday ?? const <int>[], day);
+    final DateTime? due = _dueDate;
+    if (due != null && (_startDate?.isAfter(due) ?? false)) _startDate = due;
+    // The reminders go along, as on the web.
+    if (was == null || due == null) return;
+    final int days = Dates.daysBetween(was, due);
+    if (days == 0) return;
+    for (int i = 0; i < _reminders.length; i++) {
+      final DateTime at = _reminders[i].toLocal();
+      _reminders[i] = DateTime(at.year, at.month, at.day + days, at.hour, at.minute, at.second, at.millisecond);
+    }
+  }
+
+  /// What repeats has a date.
+  void _setRepeat(Repeat? repeat) => setState(() {
+        _repeat = repeat;
+        if (repeat != null) _setDue(_dueDate ?? ref.read(todayProvider));
+      });
+
+  Future<void> _pickStartDate() async {
+    final DateTime today = ref.read(todayProvider);
+    final DateTime last = _dueDate ?? DateTime(today.year + 5);
+    final DateTime first = DateTime(today.year - 2);
+    final DateTime at = _startDate ?? today;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: at.isAfter(last) ? last : (at.isBefore(first) ? first : at),
+      firstDate: first,
+      lastDate: last,
+    );
+    if (picked != null) {
+      setState(() => _startDate = DateTime(picked.year, picked.month, picked.day));
+    }
   }
 
   Future<void> _addReminder() async {
@@ -110,7 +167,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   bool _addTag(String raw) {
     final name = raw.trim();
     if (name.length > 50) {
-      showError(context, 'A tag can have at most 50 characters.');
+      showError(context, tr('A tag can have at most {n} characters.', {'n': 50}));
       return false;
     }
     if (name.isNotEmpty) {
@@ -173,7 +230,10 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
       return othersAdded;
     } catch (e) {
       // By name, because the box may hold the next one already.
-      if (mounted) showError(context, '"$title" was not added. $e');
+      if (mounted) {
+        showError(context,
+            tr('"{title}" was not added. {error}', {'title': title, 'error': tr.said('$e')}));
+      }
       return false;
     } finally {
       if (_adding?.$1 == title) _adding = null;
@@ -183,12 +243,16 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
   Future<void> _save() async {
     final title = _title.text.trim();
     if (title.isEmpty) {
-      showError(context, 'Title is required');
+      showError(context, tr('Title is required'));
       return;
     }
     // A tag typed but not confirmed with the plus button is still on the screen,
     // so it is part of what is being saved.
     if (!_addTag(_tagInput.text)) return;
+    if (_repeatWrong) {
+      showError(context, tr('Check the numbers under Repeat.'));
+      return;
+    }
     final String? listId = _listFor(_listId);
     final String? goalId = _current(_goalId);
     setState(() => _saving = true);
@@ -206,12 +270,19 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           'title': title,
           'description': _desc.text.trim().isEmpty ? null : _desc.text.trim(),
           'priority': _priority,
-          'dueDate': _dueDate != null ? Dates.ymd(_dueDate!) : '',
           'listId': listId,
           'goalId': goalId,
           'tags': _tags,
-          'reminders': _reminders.map(Dates.utcIso).toList(),
-          'recurrence': _recurrence,
+          // Only when they were changed: a repeating task that was finished without a
+          // signal is on another day by the time that this arrives.
+          if (_dueDate != widget.task!.dueDate)
+            'dueDate': _dueDate != null ? Dates.ymd(_dueDate!) : '',
+          if (!listEquals(_reminders.map(Dates.utcIso).toList(),
+              widget.task!.reminders.map((e) => Dates.utcIso(e.triggerAt)).toList()))
+            'reminders': _reminders.map(Dates.utcIso).toList(),
+          if (_startDate != widget.task!.startDate)
+            'startDate': _startDate != null ? Dates.ymd(_startDate!) : '',
+          if (_repeat != _repeatWas) 'recurrence': wireRepeat(_repeat, _repeatWas),
         }, basedOn: widget.task!.updatedAt);
       } else {
         outcome = await ctrl.create({
@@ -223,7 +294,11 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           if (goalId != null) 'goalId': goalId,
           if (_tags.isNotEmpty) 'tags': _tags,
           if (_reminders.isNotEmpty) 'reminders': _reminders.map(Dates.utcIso).toList(),
-          if (_recurrence != null) 'recurrence': _recurrence,
+          if (_startDate != null) 'startDate': Dates.ymd(_startDate!),
+          if (_repeat != null) 'recurrence': wireRepeat(_repeat, null),
+          // Has no field here.
+          if (widget.preset?['timeEstimateMin'] != null)
+            'timeEstimateMin': widget.preset!['timeEstimateMin'],
         });
       }
       if (mounted) {
@@ -239,19 +314,12 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
     }
   }
 
-  Future<void> _deleteTask() async {
-    final ok = await confirmDialog(
-      context,
-      title: 'Delete task?',
-      message: 'This also deletes its subtasks. This cannot be undone.',
-    );
-    if (!ok) return;
-    try {
-      await ref.read(tasksControllerProvider.notifier).delete(widget.task!.id);
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) showError(context, e);
-    }
+  /// No question first: the snack bar can take it back.
+  void _deleteTask() {
+    final TaskChange change =
+        ref.read(tasksControllerProvider.notifier).remove(widget.task!.id);
+    unawaited(announceChange(context, change, tr('Deleted "{title}"', {'title': widget.task!.title})));
+    Navigator.of(context).pop();
   }
 
   @override
@@ -266,11 +334,11 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_isEdit ? 'Edit task' : 'New task'),
+        title: Text(tr(_isEdit ? 'Edit task' : 'New task')),
         actions: [
           if (_isEdit)
             IconButton(
-              tooltip: 'Delete',
+              tooltip: tr('Delete'),
               onPressed: _deleteTask,
               icon: const Icon(Icons.delete_outline),
             ),
@@ -282,41 +350,43 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           TextField(
             controller: _title,
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(labelText: 'Title'),
+            decoration: InputDecoration(labelText: tr('Title')),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _desc,
             minLines: 2,
             maxLines: 5,
-            decoration: const InputDecoration(labelText: 'Description'),
+            decoration: InputDecoration(labelText: tr('Description')),
           ),
           const SizedBox(height: 20),
-          _label('Priority'),
+          _label(tr('Priority')),
           Wrap(
             spacing: 8,
             children: kTaskPriorities.map((p) {
               final selected = _priority == p;
               return ChoiceChip(
-                label: Text(kPriorityLabels[p]!),
+                label: Text(tr(kPriorityLabels[p]!)),
                 selected: selected,
+                // The tick would lie over the flag.
+                showCheckmark: false,
                 avatar: Icon(Icons.flag, size: 16, color: priorityColor(p)),
                 onSelected: (_) => setState(() => _priority = p),
               );
             }).toList(),
           ),
           const SizedBox(height: 20),
-          _label('Due date'),
+          _label(tr('Due date')),
           Row(
             children: [
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: _pickDueDate,
                   icon: const Icon(Icons.event),
-                  label: Text(_dueDate != null ? Dates.dayLabel(_dueDate!) : 'No date'),
+                  label: Text(_dueDate != null ? Dates.dayLabel(_dueDate!) : tr('No date')),
                 ),
               ),
-              if (_dueDate != null)
+              if (_dueDate != null && _repeat == null)
                 IconButton(
                   onPressed: () => setState(() => _dueDate = null),
                   icon: const Icon(Icons.clear),
@@ -324,18 +394,34 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             ],
           ),
           const SizedBox(height: 20),
-          _label('Repeat'),
-          DropdownButtonFormField<String?>(
-            initialValue: _recurrence,
-            decoration: const InputDecoration(),
-            items: [
-              const DropdownMenuItem(value: null, child: Text('Does not repeat')),
-              ...kRecurrenceFreqs.map((f) => DropdownMenuItem(value: f, child: Text(kRecurrenceLabels[f]!))),
+          _label(tr('Not before')),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _pickStartDate,
+                  icon: const Icon(Icons.hourglass_empty),
+                  label: Text(_startDate != null ? Dates.dayLabel(_startDate!) : tr('Any day')),
+                ),
+              ),
+              if (_startDate != null)
+                IconButton(
+                  tooltip: tr('Clear not before'),
+                  onPressed: () => setState(() => _startDate = null),
+                  icon: const Icon(Icons.clear),
+                ),
             ],
-            onChanged: (v) => setState(() => _recurrence = v),
           ),
           const SizedBox(height: 20),
-          _label('List'),
+          _label(tr('Repeat')),
+          RepeatFields(
+            value: _repeat,
+            day: _dueDate ?? ref.watch(todayProvider),
+            onChanged: _setRepeat,
+            onWrong: (bool wrong) => _repeatWrong = wrong,
+          ),
+          const SizedBox(height: 20),
+          _label(tr('List')),
           DropdownButtonFormField<String?>(
             // Guard against a stale/deleted list id (e.g. the list was removed, or
             // `lists` hasn't loaded yet): DropdownButton asserts the value matches
@@ -344,13 +430,13 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             isExpanded: true, // or a long name pushes the arrow off the screen
             decoration: const InputDecoration(),
             items: [
-              const DropdownMenuItem(value: null, child: Text('Inbox')),
+              DropdownMenuItem(value: null, child: Text(tr('Inbox'))),
               ...lists.map((l) => DropdownMenuItem(value: l.id, child: _oneLine(l.name))),
             ],
             onChanged: (v) => setState(() => _listId = v),
           ),
           const SizedBox(height: 20),
-          _label('Goal'),
+          _label(tr('Goal')),
           DropdownButtonFormField<String?>(
             // Guard against a goal id that's absent from the active-goals list
             // (e.g. the linked goal was archived), which would trip the dropdown's
@@ -359,13 +445,13 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             isExpanded: true,
             decoration: const InputDecoration(),
             items: [
-              const DropdownMenuItem(value: null, child: Text('None')),
+              DropdownMenuItem(value: null, child: Text(tr('None'))),
               ...goals.map((g) => DropdownMenuItem(value: g.id, child: _oneLine('${g.icon} ${g.title}'))),
             ],
             onChanged: (v) => setState(() => _goalId = v),
           ),
           const SizedBox(height: 20),
-          _label('Tags'),
+          _label(tr('Tags')),
           if (_tags.isNotEmpty)
             Wrap(
               spacing: 8,
@@ -379,7 +465,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           TextField(
             controller: _tagInput,
             decoration: InputDecoration(
-              hintText: 'Add a tag',
+              hintText: tr('Add a tag'),
               suffixIcon: IconButton(icon: const Icon(Icons.add), onPressed: () => _addTag(_tagInput.text)),
             ),
             onSubmitted: _addTag,
@@ -394,7 +480,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             ),
           ],
           const SizedBox(height: 20),
-          _label('Reminders'),
+          _label(tr('Reminders')),
           ..._reminders.asMap().entries.map((e) => ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -410,7 +496,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
             child: TextButton.icon(
               onPressed: _addReminder,
               icon: const Icon(Icons.add_alarm),
-              label: const Text('Add reminder'),
+              label: Text(tr('Add reminder')),
             ),
           ),
           if (_isEdit) ...[
@@ -430,7 +516,7 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
           onPressed: _saving ? null : _save,
           child: _saving
               ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2))
-              : Text(_isEdit ? 'Save changes' : 'Create task'),
+              : Text(tr(_isEdit ? 'Save changes' : 'Create task')),
         ),
       ),
     );
@@ -465,7 +551,7 @@ class _SubtasksSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Subtasks', style: TextStyle(fontWeight: FontWeight.w600)),
+        Text(tr('Subtasks'), style: const TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 4),
         ...subs.map((s) => ListTile(
               dense: true,
@@ -484,7 +570,10 @@ class _SubtasksSection extends ConsumerWidget {
               ),
               trailing: IconButton(
                 icon: const Icon(Icons.clear, size: 18),
-                onPressed: () => change((tasks) => tasks.delete(s.id)),
+                onPressed: () => unawaited(announceChange(
+                    context,
+                    ref.read(tasksControllerProvider.notifier).remove(s.id),
+                    tr('Deleted "{title}"', {'title': s.title}))),
               ),
             )),
         Row(
@@ -492,7 +581,7 @@ class _SubtasksSection extends ConsumerWidget {
             Expanded(
               child: TextField(
                 controller: input,
-                decoration: const InputDecoration(hintText: 'Add a subtask', isDense: true),
+                decoration: InputDecoration(hintText: tr('Add a subtask'), isDense: true),
                 onSubmitted: (_) => onAdd(),
               ),
             ),

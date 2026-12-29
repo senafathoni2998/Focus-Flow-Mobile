@@ -6,14 +6,14 @@ import 'queue_op.dart';
 /// ones: server truth lives underneath, so a refresh cannot erase a pending
 /// write.
 ///
-/// WHAT IS PROJECTED, AND WHERE THE LINE IS. A queued check-in moves exactly two
-/// numbers: `todayAmount` and `todayDone`. Both are functions of TODAY alone —
-/// `max(0, amount + delta)` and `habitStats.ts:isSatisfied` — so they can be
-/// computed here to the letter.
+/// WHAT IS PROJECTED, AND WHERE THE LINE IS. A queued check-in moves the amount of
+/// its own day in `recent`, and if that day is today, `todayAmount` and
+/// `todayDone`. All are functions of one day alone — `max(0, amount + delta)` and
+/// `habitStats.ts:isSatisfied` — so they can be computed here to the letter.
 ///
 /// `currentStreak`, `bestStreak`, `totalDays`, `monthlyRate` and `weeklyProgress`
-/// are NOT. Each walks the full check-in history, which this device is never
-/// sent (the endpoints compute stats from up to 1200 rows and then strip them).
+/// are NOT. Each walks the full check-in history, of which this device is sent six
+/// weeks at most (the endpoints compute stats from up to 1200 rows).
 /// A streak "obviously" ticks up when today flips to done — unless yesterday was
 /// missed, which is exactly what the client cannot know. They are carried
 /// through. The tick moving is what the user needs to see; a fabricated 13-day
@@ -48,6 +48,8 @@ Map<String, dynamic> habitJsonFromCreateBody(
     // Deliberately absent: Habit.fromJson substitutes HabitStats.empty(), and a
     // zero streak is the honest reading for a habit the server has never seen.
     'stats': null,
+    // Nor has it a history, which here is known and not missing.
+    'recent': <String, dynamic>{},
   };
 }
 
@@ -79,6 +81,25 @@ Map<String, dynamic> applyPatchToHabitJson(
     if (body.containsKey(k)) out[k] = body[k];
   }
   return out;
+}
+
+/// Apply one check-in delta to the day it was made for in `recent`. A row without
+/// a history keeps having none.
+Map<String, dynamic> applyCheckInToRecent(
+  Map<String, dynamic> habit,
+  String day,
+  num delta,
+) {
+  final Object? raw = habit['recent'];
+  if (raw is! Map) return habit;
+  final Map<String, dynamic> recent = Map<String, dynamic>.from(raw);
+  final num next = (recent[day] is num ? recent[day] as num : 0) + delta;
+  if (next > 0) {
+    recent[day] = next;
+  } else {
+    recent.remove(day);
+  }
+  return <String, dynamic>{...habit, 'recent': recent};
 }
 
 /// Apply one check-in delta to a habit row's `stats`, mirroring
@@ -185,11 +206,13 @@ List<Habit> applyHabitQueue(
           if (isDead) break; // the server never recorded it
           final int i = indexOf(op.target);
           final num? delta = deltaOf(op);
-          if (i < 0 || delta == null) break;
+          final Object? day = op.body?['date'];
+          if (i < 0 || delta == null || day is! String) break;
+          rows[i] = applyCheckInToRecent(rows[i], day, delta);
           // ONLY today's tile. The op froze its day at enqueue, so one made last
           // night and still unsent this morning belongs to YESTERDAY — folding
           // it here would tick today's box for a day the user has not touched.
-          if (op.body?['date'] != today) break;
+          if (day != today) break;
           rows[i] = applyCheckInToHabitJson(rows[i], delta);
         }
 
@@ -203,6 +226,9 @@ List<Habit> applyHabitQueue(
 
       case OpKind.createTask:
       case OpKind.updateTask:
+      case OpKind.moveTask:
+      case OpKind.reopenTask:
+      case OpKind.restoreTask:
       case OpKind.completeTask:
       case OpKind.deleteTask:
       case OpKind.createList:

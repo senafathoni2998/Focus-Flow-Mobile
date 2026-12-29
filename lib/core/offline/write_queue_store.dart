@@ -34,7 +34,8 @@ import 'queue_op.dart';
 ///   v4 — goal create/update/delete/status
 ///   v5 — habit create/update/delete/archive
 ///   v6 — the two deltas: goal progress, habit check-in
-const int kQueueFormatVersion = 6;
+///   v7 — task move, reopen and restore
+const int kQueueFormatVersion = 7;
 
 class QueueDoc {
   const QueueDoc({

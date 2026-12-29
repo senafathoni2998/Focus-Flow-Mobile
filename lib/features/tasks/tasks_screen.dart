@@ -5,16 +5,18 @@ import '../../core/horizons.dart';
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/tags_provider.dart';
-import '../../core/offline/queue_flusher.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
 import '../focus/focus_screen.dart';
+import '../search/search_screen.dart';
 import 'calendar_view.dart';
 import 'matrix_view.dart';
-import 'task_card.dart';
+import 'quick_add_sheet.dart';
+import 'task_actions.dart';
 import 'task_editor_screen.dart';
 import 'tasks_drawer.dart';
+import '../../core/l10n.dart';
 
 class TasksScreen extends ConsumerStatefulWidget {
   const TasksScreen({super.key});
@@ -44,69 +46,39 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       for (final t in tags) {
         if (t.id == f.tagId) return '#${t.name}';
       }
-      return 'Tag';
+      return tr('Tag');
     }
     final listId = ref.watch(selectedListIdProvider);
-    if (listId == 'inbox') return 'Inbox';
+    if (listId == 'inbox') return tr('Inbox');
     if (listId != null) {
       final lists = ref.watch(allListsProvider);
       for (final l in lists) {
         if (l.id == listId) return l.name;
       }
-      return 'List';
+      return tr('List');
     }
     for (final h in kHorizons) {
-      if (h.key == f.horizon) return h.label;
+      if (h.key == f.horizon) return tr(h.label);
     }
-    return 'Tasks';
+    return tr('Tasks');
   }
 
-  Future<void> _toggle(Task t) async {
-    final ctrl = ref.read(tasksControllerProvider.notifier);
-    try {
-      if (t.isTerminal) {
-        final outcome = await ctrl.update(t.id, {'status': 'todo'});
-        if (outcome == SubmitOutcome.deferred && mounted) showOfflineSaved(context);
-      } else {
-        final res = await ctrl.complete(t.id);
-        if (!mounted) return;
-        if (res.recurred) {
-          showInfo(context, 'Recurring task moved to its next date');
-        } else if (res.outcome == SubmitOutcome.deferred) {
-          // Deliberately not claiming it recurred: the next occurrence is
-          // computed server-side from the rule's anchor and count, so offline we
-          // genuinely do not know it yet.
-          showOfflineSaved(context);
-        }
-      }
-    } catch (e) {
-      if (mounted) showError(context, e);
-    }
+  Future<void> _toggle(Task t) => toggleTask(context, ref, t);
+
+  void _openEditor(Task task) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskEditorScreen(task: task)));
   }
 
-  Future<void> _delete(Task t) async {
-    try {
-      final outcome = await ref.read(tasksControllerProvider.notifier).delete(t.id);
-      if (!mounted) return;
-      showInfo(
-          context,
-          outcome == SubmitOutcome.deferred
-              ? 'Deleted — will sync when you\'re back online'
-              : 'Task deleted');
-    } catch (e) {
-      if (mounted) showError(context, e);
-    }
-  }
-
-  void _openEditor([Task? task]) {
-    final f = ref.read(taskFilterProvider);
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => TaskEditorScreen(
-        task: task,
-        presetListId: task == null && f.listId != null && f.listId != 'inbox' ? f.listId : null,
-      ),
-    ));
-  }
+  PopupMenuItem<String> _menuItem(String value, IconData icon, String label) => PopupMenuItem(
+        value: value,
+        child: Row(
+          children: [
+            Icon(icon, size: 18),
+            const SizedBox(width: 8),
+            Flexible(child: Text(label)),
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -122,8 +94,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             ? TextField(
                 controller: _searchCtrl,
                 autofocus: true,
-                decoration: const InputDecoration(
-                    hintText: 'Search tasks…', border: InputBorder.none),
+                decoration: InputDecoration(
+                    hintText: tr('Filter this view…'), border: InputBorder.none),
                 onChanged: (v) =>
                     ref.read(taskFilterProvider.notifier).state = filter.copyWith(search: v),
               )
@@ -139,77 +111,63 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               },
             )
           else ...[
-            PopupMenuButton<TaskView>(
-              tooltip: 'View',
-              icon: Icon(switch (_view) {
-                TaskView.list => Icons.view_list_outlined,
-                TaskView.calendar => Icons.calendar_month_outlined,
-                TaskView.matrix => Icons.grid_view_outlined,
-              }),
-              onSelected: (v) => setState(() => _view = v),
-              itemBuilder: (_) => [
-                for (final entry in const {
-                  TaskView.list: ('List', Icons.view_list_outlined),
-                  TaskView.calendar: ('Calendar', Icons.calendar_month_outlined),
-                  TaskView.matrix: ('Matrix', Icons.grid_view_outlined),
-                }.entries)
-                  PopupMenuItem(
-                    value: entry.key,
-                    child: Row(
-                      children: [
-                        Icon(_view == entry.key ? Icons.check : entry.value.$2, size: 18),
-                        const SizedBox(width: 8),
-                        Text(entry.value.$1),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
+            SearchScreen.button(context),
             // Entry point for the pomodoro timer. It lives here rather than as a
             // sixth bottom-nav destination — five is already the Material maximum
             // and six labels crowd a 360dp screen — and this is where the intent
             // starts, since a pomodoro is usually run FOR a task.
             IconButton(
-              tooltip: 'Focus timer',
+              tooltip: tr('Focus timer'),
               icon: const Icon(Icons.timer_outlined),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const FocusScreen()),
               ),
             ),
-            IconButton(
-              icon: const Icon(Icons.search),
-              onPressed: () => setState(() => _searching = true),
-            ),
-            IconButton(
-              tooltip: filter.showCompleted ? 'Hide completed' : 'Show completed',
-              icon: Icon(filter.showCompleted ? Icons.visibility : Icons.visibility_off),
-              onPressed: () => ref.read(taskFilterProvider.notifier).state =
-                  filter.copyWith(showCompleted: !filter.showCompleted),
-            ),
+            // Only what is used all the time has a button of its own: with more of
+            // them the title was cut off on a phone.
             PopupMenuButton<String>(
-              icon: const Icon(Icons.sort),
-              onSelected: (v) =>
-                  ref.read(taskFilterProvider.notifier).state = filter.copyWith(sort: v),
+              tooltip: tr('More options'),
+              onSelected: (v) {
+                if (v.startsWith('view:')) {
+                  setState(() => _view = TaskView.values.byName(v.substring(5)));
+                  return;
+                }
+                if (v == 'filter') {
+                  setState(() => _searching = true);
+                  return;
+                }
+                ref.read(taskFilterProvider.notifier).state = v == 'completed'
+                    ? filter.copyWith(showCompleted: !filter.showCompleted)
+                    : filter.copyWith(sort: v);
+              },
               itemBuilder: (_) => [
+                for (final (TaskView view, String label, IconData icon) in const [
+                  (TaskView.list, 'List', Icons.view_list_outlined),
+                  (TaskView.calendar, 'Calendar', Icons.calendar_month_outlined),
+                  (TaskView.matrix, 'Matrix', Icons.grid_view_outlined),
+                ])
+                  _menuItem('view:${view.name}', _view == view ? Icons.check : icon, tr(label)),
+                const PopupMenuDivider(),
+                // Narrows what is shown, where Search looks everywhere.
+                _menuItem('filter', Icons.filter_list, tr('Filter this view')),
+                _menuItem(
+                  'completed',
+                  filter.showCompleted ? Icons.visibility : Icons.visibility_off,
+                  tr(filter.showCompleted ? 'Hide completed' : 'Show completed'),
+                ),
+                const PopupMenuDivider(),
+                PopupMenuItem(enabled: false, child: Text(tr('Sort by'))),
                 for (final e in kSortOptions.entries)
-                  PopupMenuItem(
-                    value: e.key,
-                    child: Row(
-                      children: [
-                        Icon(filter.sort == e.key ? Icons.check : Icons.sort, size: 18),
-                        const SizedBox(width: 8),
-                        Text(e.value),
-                      ],
-                    ),
-                  ),
+                  _menuItem(e.key, filter.sort == e.key ? Icons.check : Icons.sort, tr(e.value)),
               ],
             ),
           ],
         ],
       ),
       floatingActionButton: FloatingActionButton(
-        onPressed: () => _openEditor(),
-        tooltip: 'New task',
+        heroTag: 'add on tasks',
+        onPressed: () => QuickAddSheet.show(context),
+        tooltip: tr('New task'),
         child: const Icon(Icons.add),
       ),
       body: async.when(
@@ -219,62 +177,45 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           onRetry: () => ref.read(tasksControllerProvider.notifier).load(),
         ),
         data: (_) {
-          final visible = ref.watch(visibleTasksProvider);
+          final (shown: List<Task> visible, :int later) = ref.watch(listedTasksProvider);
           if (_view != TaskView.list) {
             return RefreshIndicator(
               onRefresh: () => ref.read(tasksControllerProvider.notifier).refresh(),
-              child: _view == TaskView.calendar
-                  ? CalendarView(onTap: _openEditor, onToggle: _toggle)
-                  : MatrixView(onTap: _openEditor, onToggle: _toggle),
+              child: switch (_view) {
+                TaskView.calendar => CalendarView(onTap: _openEditor, onToggle: _toggle),
+                _ => MatrixView(onTap: _openEditor, onToggle: _toggle),
+              },
             );
           }
           return RefreshIndicator(
             onRefresh: () => ref.read(tasksControllerProvider.notifier).refresh(),
-            child: visible.isEmpty
+            child: visible.isEmpty && later == 0
                 ? ListView(
-                    children: const [
-                      SizedBox(height: 120),
+                    children: [
+                      const SizedBox(height: 120),
                       EmptyState(
                         icon: Icons.check_circle_outline,
-                        title: 'Nothing here',
-                        subtitle: 'Add a task with the + button, or pick another list.',
+                        title: tr('Nothing here'),
+                        subtitle: tr('Add a task with the + button, or pick another list.'),
                       ),
                     ],
                   )
                 : ListView.separated(
                     padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
-                    itemCount: visible.length,
+                    itemCount: visible.length + (later > 0 ? 1 : 0),
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (_, i) {
+                      if (i == visible.length) return LaterLine(later);
                       final t = visible[i];
                       final subs = subtasksByParent[t.id] ?? const [];
                       final done = subs.where((s) => s.isCompleted).length;
-                      return Dismissible(
-                        key: ValueKey(t.id),
-                        direction: DismissDirection.endToStart,
-                        background: Container(
-                          alignment: Alignment.centerRight,
-                          padding: const EdgeInsets.only(right: 20),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.error,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Icon(Icons.delete, color: Colors.white),
-                        ),
-                        confirmDismiss: (_) => confirmDialog(
-                          context,
-                          title: 'Delete task',
-                          message: 'Delete "${t.title}"? Subtasks will be removed too.',
-                        ),
-                        onDismissed: (_) => _delete(t),
-                        child: TaskCard(
-                          pending: pendingStates[t.id],
-                          task: t,
-                          subtaskDone: done,
-                          subtaskTotal: subs.length,
-                          onToggle: () => _toggle(t),
-                          onTap: () => _openEditor(t),
-                        ),
+                      return TaskRow(
+                        pending: pendingStates[t.id],
+                        task: t,
+                        subtaskDone: done,
+                        subtaskTotal: subs.length,
+                        onToggle: () => _toggle(t),
+                        onTap: () => _openEditor(t),
                       );
                     },
                   ),

@@ -1,11 +1,38 @@
 import '../core/date_format.dart';
 import '../core/json.dart';
 
+/// Where a goal with a last day would be by today to be there in time, as the
+/// server works it out (`goalPace` in `goalStats.ts`).
+class GoalPace {
+  GoalPace({required this.expected, required this.behind, this.doneBy});
+
+  /// In percent.
+  final int expected;
+
+  /// What is missing for that, in the goal's own measure. 0 when on pace.
+  final int behind;
+
+  /// yyyy-MM-dd at this pace, when there is enough to go by.
+  final String? doneBy;
+
+  factory GoalPace.fromJson(Map<String, dynamic> j) => GoalPace(
+        expected: asInt(j['expected']),
+        behind: asInt(j['behind']),
+        doneBy: asStringOrNull(j['doneBy']),
+      );
+
+  Map<String, dynamic> toJson() =>
+      <String, dynamic>{'expected': expected, 'behind': behind, 'doneBy': doneBy};
+}
+
 /// Server-computed goal progress (from `goalStats.ts`).
 ///
 /// Without the days that are left: those change overnight, and this is kept.
 class GoalProgress {
-  GoalProgress({required this.percent, required this.isAchieved});
+  GoalProgress({required this.percent, required this.isAchieved, this.pace});
+
+  /// Null when there is none, and from an older server.
+  final GoalPace? pace;
 
   final int percent; // 0-100
   final bool isAchieved;
@@ -13,6 +40,7 @@ class GoalProgress {
   factory GoalProgress.fromJson(Map<String, dynamic> j) => GoalProgress(
         percent: asInt(j['percent']),
         isAchieved: asBool(j['isAchieved']),
+        pace: j['pace'] is Map ? GoalPace.fromJson(asMap(j['pace'])) : null,
       );
 
   static GoalProgress empty() => GoalProgress(percent: 0, isAchieved: false);
@@ -20,6 +48,7 @@ class GoalProgress {
   Map<String, dynamic> toJson() => <String, dynamic>{
         'percent': percent,
         'isAchieved': isAchieved,
+        if (pace != null) 'pace': pace!.toJson(),
       };
 }
 

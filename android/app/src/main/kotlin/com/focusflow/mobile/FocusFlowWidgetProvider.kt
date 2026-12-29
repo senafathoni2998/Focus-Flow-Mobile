@@ -65,7 +65,7 @@ class FocusFlowWidgetProvider : AppWidgetProvider() {
             // Never been populated — the app has not run since the widget was
             // added. Say so plainly instead of showing a convincing "0 tasks".
             views.setTextViewText(R.id.widget_headline, "FocusFlow")
-            views.setTextViewText(R.id.widget_subline, "Open the app to sync")
+            views.setTextViewText(R.id.widget_subline, context.getString(R.string.widget_open_app))
             views.setViewVisibility(R.id.widget_line1, View.GONE)
             views.setViewVisibility(R.id.widget_line2, View.GONE)
             views.setViewVisibility(R.id.widget_line3, View.GONE)
@@ -75,9 +75,17 @@ class FocusFlowWidgetProvider : AppWidgetProvider() {
                 val count = json.optInt("count", 0)
                 val titles = json.optJSONArray("titles")
 
+                // Written by the app, in the language that was chosen there.
+                val headline = json.optString("headline", "")
                 views.setTextViewText(
                     R.id.widget_headline,
-                    if (count == 0) "Nothing due today" else "$count due today",
+                    headline.ifEmpty {
+                        if (count == 0) {
+                            context.getString(R.string.widget_nothing_due)
+                        } else {
+                            context.getString(R.string.widget_due, count)
+                        }
+                    },
                 )
                 views.setTextViewText(R.id.widget_subline, json.optString("updatedLabel", ""))
 
@@ -95,7 +103,7 @@ class FocusFlowWidgetProvider : AppWidgetProvider() {
                 // A malformed snapshot must not leave a blank rectangle on the
                 // home screen with no way to tell what went wrong.
                 views.setTextViewText(R.id.widget_headline, "FocusFlow")
-                views.setTextViewText(R.id.widget_subline, "Open the app to sync")
+                views.setTextViewText(R.id.widget_subline, context.getString(R.string.widget_open_app))
                 views.setViewVisibility(R.id.widget_line1, View.GONE)
                 views.setViewVisibility(R.id.widget_line2, View.GONE)
                 views.setViewVisibility(R.id.widget_line3, View.GONE)

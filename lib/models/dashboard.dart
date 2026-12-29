@@ -12,7 +12,17 @@ class DashboardSummary {
     required this.focusMinutesThisWeek,
     required this.activeGoals,
     required this.habitCount,
+    this.focusMinutesToday = 0,
+    this.day,
   });
+
+  final int focusMinutesToday;
+
+  /// The day this was asked for, as yyyy-MM-dd: the copy on disk may be read later.
+  final String? day;
+
+  /// Null when it is not known: these figures are of another day.
+  int? focusToday(String today) => day == null || day == today ? focusMinutesToday : null;
 
   final int total;
   final Map<String, int> byStatus;
@@ -46,6 +56,8 @@ class DashboardSummary {
       focusMinutesThisWeek: asInt(j['focusMinutesThisWeek']),
       activeGoals: asInt(j['activeGoals']),
       habitCount: asInt(j['habitCount']),
+      focusMinutesToday: asInt(j['focusMinutesToday']),
+      day: asStringOrNull(j['day']),
     );
   }
 }

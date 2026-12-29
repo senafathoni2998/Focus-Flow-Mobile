@@ -9,7 +9,7 @@ account as a single JSON file.
 
 ## In the Android app
 
-1. Open **Settings** (the gear icon).
+1. Open **More**, then **Settings**.
 2. Scroll to the bottom and tap **Delete account**.
 3. Read what will be removed, enter your password, and tap **Delete permanently**.
 

@@ -4,7 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/today_provider.dart';
-import 'task_card.dart';
+import 'task_actions.dart';
+import '../../core/l10n.dart';
 
 /// Month grid keyed by due date, ported from the web `TaskCalendarView`.
 ///
@@ -88,7 +89,7 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
             IconButton(
               onPressed: () => _shiftMonth(-1),
               icon: const Icon(Icons.chevron_left),
-              tooltip: 'Previous month',
+              tooltip: tr('Previous month'),
             ),
             Expanded(
               child: Text(
@@ -100,14 +101,14 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
             IconButton(
               onPressed: () => _shiftMonth(1),
               icon: const Icon(Icons.chevron_right),
-              tooltip: 'Next month',
+              tooltip: tr('Next month'),
             ),
           ],
         ),
         const SizedBox(height: 4),
         Row(
           children: [
-            for (final d in const ['S', 'M', 'T', 'W', 'T', 'F', 'S'])
+            for (final d in tr.narrowWeekdays)
               Expanded(
                 child: Center(
                   child: Text(d,
@@ -139,8 +140,8 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
         ),
         const SizedBox(height: 16),
         if (_selected == null)
-          Text('Pick a day to see its tasks.',
-              style: TextStyle(color: scheme.outline))
+          Text(tr('Pick a day to see its tasks.'),
+              style: TextStyle(color: scheme.onSurfaceVariant))
         else ...[
           Text(
             '${_selected!.day} ${_monthName(_selected!.month)}',
@@ -148,10 +149,10 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
           ),
           const SizedBox(height: 8),
           if (selectedTasks.isEmpty)
-            Text('Nothing due this day.', style: TextStyle(color: scheme.outline))
+            Text(tr('Nothing due this day.'), style: TextStyle(color: scheme.onSurfaceVariant))
           else
             for (final t in selectedTasks) ...[
-              TaskCard(
+              TaskRow(
                 task: t,
                 onTap: () => widget.onTap(t),
                 onToggle: () => widget.onToggle(t),
@@ -223,7 +224,4 @@ class _DayCell extends StatelessWidget {
   }
 }
 
-String _monthName(int m) => const [
-      'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December',
-    ][m - 1];
+String _monthName(int m) => tr.monthName(m);

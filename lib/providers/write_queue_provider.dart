@@ -65,6 +65,8 @@ final queueFlusherProvider = Provider<QueueFlusher>((ref) {
     },
     versionUnder: (Map<String, dynamic> task) =>
         ref.read(tasksControllerProvider.notifier).versionUnder(task),
+    versionUnderMove: (Map<String, dynamic> task) =>
+        ref.read(tasksControllerProvider.notifier).versionUnder(task, moved: true),
     // Into server truth in the same turn the op leaves the queue, so that nothing
     // blinks out, or back in, until the pull that follows. That pull can fail.
     onSent: (QueuedOp op, String id, Map<String, dynamic>? row) {
@@ -85,7 +87,17 @@ final queueFlusherProvider = Provider<QueueFlusher>((ref) {
           // screen. The 7-day summary is refreshed on drain instead.
           return;
       }
-      if (op.removes) {
+      if (op.kind == OpKind.restoreTask) {
+        // Answered without the rows, so the ones that were deleted go back until
+        // the pull brings the server's.
+        final Map<String, String> ids = ref.read(queueIdMapProvider);
+        for (final Object? gone in op.body?['rows'] as List<dynamic>? ?? const <dynamic>[]) {
+          final Map<String, dynamic> task = Map<String, dynamic>.from(gone as Map);
+          task['id'] = ids[task['id']] ?? task['id'];
+          task['parentTaskId'] = ids[task['parentTaskId']] ?? task['parentTaskId'];
+          list.upsertFromServer(task);
+        }
+      } else if (op.removes) {
         unawaited(list.drop(id));
         if (op.kind == OpKind.deleteList || op.kind == OpKind.deleteGoal) {
           unawaited(ref.read(tasksControllerProvider.notifier).forget(<String>{id}));

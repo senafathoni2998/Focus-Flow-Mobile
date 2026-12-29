@@ -1,5 +1,9 @@
+import 'dart:math';
+
+import '../core/constants.dart';
 import '../core/date_format.dart';
 import '../core/json.dart';
+import '../core/recurrence.dart';
 
 class Tag {
   Tag({required this.id, required this.name, this.color});
@@ -18,17 +22,76 @@ class Tag {
 }
 
 class RecurrenceSummary {
-  RecurrenceSummary({required this.freq, this.interval});
+  RecurrenceSummary({
+    required this.freq,
+    this.interval,
+    this.byWeekday = const <int>[],
+    this.anchorMode,
+    this.until,
+    this.anchorDate,
+    this.count,
+    this.completedCount = 0,
+  });
   final String freq;
   final int? interval;
+  final List<int> byWeekday;
+  final String? anchorMode;
+
+  /// The last day and the first one, as yyyy-MM-dd.
+  final String? until;
+  final String? anchorDate;
+
+  /// How many there are in all, and how many are done.
+  final int? count;
+  final int completedCount;
 
   factory RecurrenceSummary.fromJson(Map<String, dynamic> j) => RecurrenceSummary(
         freq: asString(j['freq']),
         interval: j['interval'] == null ? null : asInt(j['interval']),
+        byWeekday: asIntList(j['byWeekday']),
+        anchorMode: asStringOrNull(j['anchorMode']),
+        until: asStringOrNull(j['until']),
+        anchorDate: asStringOrNull(j['anchorDate']),
+        count: j['count'] == null ? null : asInt(j['count']),
+        completedCount: asInt(j['completedCount']),
       );
 
-  Map<String, dynamic> toJson() =>
-      <String, dynamic>{'freq': freq, 'interval': interval};
+  /// The same rule, having got to occurrence [number].
+  RecurrenceSummary after(int number) => RecurrenceSummary(
+        freq: freq,
+        interval: interval,
+        byWeekday: byWeekday,
+        anchorMode: anchorMode,
+        until: until,
+        anchorDate: anchorDate,
+        count: count,
+        completedCount: number,
+      );
+
+  String get label => repeatLabel(freq, interval ?? 1, byWeekday);
+
+  /// What of it somebody can set, or null for a rule that is not understood.
+  Repeat? get repeat => !kRecurrenceFreqs.contains(freq)
+      ? null
+      : Repeat(
+          freq,
+          interval: interval ?? 1,
+          byWeekday: byWeekday,
+          anchorMode: anchorMode == 'completion' ? 'completion' : 'due',
+          until: until,
+          times: count == null ? null : max(1, count! - completedCount),
+        );
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'freq': freq,
+        'interval': interval,
+        'byWeekday': byWeekday,
+        'anchorMode': anchorMode,
+        'until': until,
+        'anchorDate': anchorDate,
+        'count': count,
+        'completedCount': completedCount,
+      };
 }
 
 class ReminderSummary {
@@ -70,6 +133,8 @@ class Task {
     this.recurrence,
     this.reminders = const [],
     this.updatedAt,
+    this.createdAt,
+    this.postponed = 0,
   });
 
   final String id;
@@ -99,6 +164,10 @@ class Task {
   /// refuse one that was based on a version somebody else has since replaced.
   /// Online that race is about a second wide; a queued PATCH can sit for 14 days.
   final DateTime? updatedAt;
+  final DateTime? createdAt;
+
+  /// How often it was put off. 0 from a server that does not count.
+  final int postponed;
 
   bool get isCompleted => status == 'completed';
   bool get isTerminal => status == 'completed' || status == 'wont-do';
@@ -129,6 +198,8 @@ class Task {
             : null,
         reminders: asMapList(j['reminders']).map(ReminderSummary.fromJson).toList(),
         updatedAt: Dates.parse(j['updatedAt']),
+        createdAt: Dates.parse(j['createdAt']),
+        postponed: asInt(j['postponed']),
       );
 
   /// The inverse of [Task.fromJson], field for field.
@@ -164,6 +235,8 @@ class Task {
         'recurrence': recurrence?.toJson(),
         'reminders': reminders.map((ReminderSummary r) => r.toJson()).toList(),
         'updatedAt': updatedAt?.toUtc().toIso8601String(),
+        'createdAt': createdAt?.toUtc().toIso8601String(),
+        'postponed': postponed,
       };
 
   /// The same task without the list, goal and labels in [ids].

@@ -20,6 +20,7 @@ class _Recorder implements ApiClient {
     bool skipAuth = false,
     String? idempotencyKey,
     Duration? patience,
+    bool password = false,
   }) async {
     this.patience = patience;
     return <String, dynamic>{'message': 'Done'};

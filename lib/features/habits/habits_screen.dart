@@ -10,6 +10,22 @@ import '../../providers/filter_provider.dart';
 import '../../providers/habits_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
+import 'habit_detail_screen.dart';
+import '../../core/l10n.dart';
+
+/// Silent when it lands, a word when it does not. A toast on every tap of a +1
+/// button would be worse than no feedback — the number moving IS the feedback,
+/// and the cloud badge says the rest.
+Future<void> saveCheckIn(BuildContext context, Future<SubmitOutcome> Function() f) async {
+  try {
+    final SubmitOutcome outcome = await f();
+    if (outcome == SubmitOutcome.deferred && context.mounted) showOfflineSaved(context);
+  } catch (e) {
+    if (context.mounted) showError(context, e);
+  }
+}
+
+String formatAmount(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
 
 class HabitsScreen extends ConsumerWidget {
   const HabitsScreen({super.key});
@@ -22,12 +38,13 @@ class HabitsScreen extends ConsumerWidget {
     final overlaid = ref.watch(allHabitsProvider);
     final pendingStates = ref.watch(habitPendingStateProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('Habits')),
+      appBar: AppBar(title: Text(tr('Habits'))),
       floatingActionButton: FloatingActionButton(
+        heroTag: 'add habit',
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const HabitEditorScreen()),
         ),
-        tooltip: 'New habit',
+        tooltip: tr('New habit'),
         child: const Icon(Icons.add),
       ),
       body: state.when(
@@ -42,12 +59,12 @@ class HabitsScreen extends ConsumerWidget {
           return RefreshIndicator(
             onRefresh: () => ref.read(habitsControllerProvider.notifier).refresh(),
             child: habits.isEmpty
-                ? ListView(children: const [
-                    SizedBox(height: 120),
+                ? ListView(children: [
+                    const SizedBox(height: 120),
                     EmptyState(
                       icon: Icons.local_fire_department_outlined,
-                      title: 'No habits yet',
-                      subtitle: 'Build a routine — tap + to add your first habit.',
+                      title: tr('No habits yet'),
+                      subtitle: tr('Build a routine — tap + to add your first habit.'),
                     ),
                   ])
                 : ListView.separated(
@@ -82,23 +99,9 @@ class _HabitCard extends ConsumerWidget {
     // that DEPENDS on the create, so the queue holds it until the real id
     // exists and then substitutes it — checking in a habit you just made
     // offline is the ordinary case, not an error.
-    Future<void> run(Future<SubmitOutcome> Function() f) async {
-      try {
-        // Silent when it lands, a word when it does not. A toast on every tap of
-        // a +1 button would be worse than no feedback — the number moving IS the
-        // feedback, and the cloud badge says the rest.
-        final SubmitOutcome outcome = await f();
-        if (outcome == SubmitOutcome.deferred && context.mounted) {
-          showOfflineSaved(context);
-        }
-      } catch (e) {
-        if (context.mounted) showError(context, e);
-      }
-    }
-
     return SoftCard(
       onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => HabitEditorScreen(habit: habit)),
+        MaterialPageRoute(builder: (_) => HabitDetailScreen(habitId: habit.id)),
       ),
       child: Row(
         children: [
@@ -140,23 +143,23 @@ class _HabitCard extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Row(
+                Wrap(
+                  spacing: 12,
                   children: [
-                    Icon(Icons.local_fire_department, size: 15, color: color),
-                    const SizedBox(width: 2),
-                    Text('${s.currentStreak}${s.streakUnit == 'week' ? 'w' : 'd'}',
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                    const SizedBox(width: 12),
-                    Icon(Icons.calendar_today, size: 13, color: scheme.onSurfaceVariant),
-                    const SizedBox(width: 3),
-                    Text('${s.monthlyRate}% this month',
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    _figure(context, Icons.local_fire_department, color,
+                        tr(s.streakUnit == 'week' ? '{n}w' : '{n}d', {'n': s.currentStreak})),
+                    _figure(context, Icons.calendar_today, scheme.onSurfaceVariant,
+                        tr('{n}% this month', {'n': s.monthlyRate})),
                   ],
                 ),
                 if (habit.isAmount) ...[
                   const SizedBox(height: 4),
                   Text(
-                    '${_fmt(s.todayAmount)} / ${_fmt(habit.targetAmount ?? 1)} ${habit.unit ?? ''} today',
+                    tr('{done} / {target} {unit} today', {
+                      'done': formatAmount(s.todayAmount),
+                      'target': formatAmount(habit.targetAmount ?? 1),
+                      'unit': habit.unit ?? '',
+                    }),
                     style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                   ),
                 ],
@@ -168,21 +171,23 @@ class _HabitCard extends ConsumerWidget {
             Row(
               children: [
                 IconButton.filledTonal(
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => run(() => ctrl.checkIn(habit.id, delta: -1)),
+                  tooltip: tr('Decrease {name}', {'name': habit.name}),
+                  onPressed: () => saveCheckIn(context, () => ctrl.checkIn(habit.id, delta: -1)),
                   icon: const Icon(Icons.remove),
                 ),
                 IconButton.filledTonal(
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => run(() => ctrl.checkIn(habit.id, delta: 1)),
+                  tooltip: tr('Increase {name}', {'name': habit.name}),
+                  onPressed: () => saveCheckIn(context, () => ctrl.checkIn(habit.id, delta: 1)),
                   icon: const Icon(Icons.add),
                 ),
               ],
             )
           else
             IconButton(
+              tooltip: tr(s.todayDone ? 'Undo today: {name}' : 'Mark done today: {name}',
+                  {'name': habit.name}),
               iconSize: 34,
-              onPressed: () => run(() => ctrl.checkIn(habit.id, delta: s.todayDone ? -1 : 1)),
+              onPressed: () => saveCheckIn(context, () => ctrl.checkIn(habit.id, delta: s.todayDone ? -1 : 1)),
               icon: Icon(
                 s.todayDone ? Icons.check_circle : Icons.radio_button_unchecked,
                 color: s.todayDone ? color : scheme.outline,
@@ -193,7 +198,18 @@ class _HabitCard extends ConsumerWidget {
     );
   }
 
-  String _fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
+  Widget _figure(BuildContext context, IconData icon, Color color, String text) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 3),
+          Flexible(
+            child: Text(text,
+                style: TextStyle(
+                    fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          ),
+        ],
+      );
 }
 
 /// Create / edit a habit.
@@ -256,12 +272,12 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
   Future<void> _save() async {
     final name = _name.text.trim();
     if (name.isEmpty) {
-      showError(context, 'Name is required');
+      showError(context, tr('Name is required'));
       return;
     }
     final target = readNumber(_target.text);
     if (_goalType == 'amount' && (target == null || target <= 0)) {
-      showError(context, 'Enter a positive target value');
+      showError(context, tr('Enter a positive target value'));
       return;
     }
     // Frequency resolution: "specific days" is a daily habit with a weekday list.
@@ -278,7 +294,7 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
       if (_goalType == 'amount') 'unit': _unit.text.trim(),
     };
     if (_frequencyType == 'specific' && _weekdays.isEmpty) {
-      showError(context, 'Pick at least one weekday');
+      showError(context, tr('Pick at least one weekday'));
       return;
     }
     setState(() => _saving = true);
@@ -301,7 +317,8 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
   }
 
   Future<void> _delete() async {
-    final ok = await confirmDialog(context, title: 'Delete habit?', message: 'All check-ins are removed.');
+    final ok = await confirmDialog(context,
+        title: tr('Delete habit?'), message: tr('All check-ins are removed.'));
     if (!ok) return;
     try {
       final SubmitOutcome outcome =
@@ -332,11 +349,11 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(_isEdit ? 'Edit habit' : 'New habit'),
+        title: Text(tr(_isEdit ? 'Edit habit' : 'New habit')),
         actions: [
           if (_isEdit) ...[
-            IconButton(tooltip: 'Archive', onPressed: _archive, icon: const Icon(Icons.archive_outlined)),
-            IconButton(tooltip: 'Delete', onPressed: _delete, icon: const Icon(Icons.delete_outline)),
+            IconButton(tooltip: tr('Archive'), onPressed: _archive, icon: const Icon(Icons.archive_outlined)),
+            IconButton(tooltip: tr('Delete'), onPressed: _delete, icon: const Icon(Icons.delete_outline)),
           ],
         ],
       ),
@@ -346,10 +363,10 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
           TextField(
             controller: _name,
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(labelText: 'Habit name'),
+            decoration: InputDecoration(labelText: tr('Habit name')),
           ),
           const SizedBox(height: 20),
-          _label('Icon'),
+          _label(tr('Icon')),
           Wrap(
             spacing: 6,
             runSpacing: 6,
@@ -367,7 +384,7 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
             }).toList(),
           ),
           const SizedBox(height: 20),
-          _label('Color'),
+          _label(tr('Color')),
           Wrap(
             spacing: 10,
             children: kSemanticColors.map((c) {
@@ -383,11 +400,11 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
             }).toList(),
           ),
           const SizedBox(height: 20),
-          _label('Goal type'),
+          _label(tr('Goal type')),
           SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'achieve', label: Text('Do it'), icon: Icon(Icons.check)),
-              ButtonSegment(value: 'amount', label: Text('Amount'), icon: Icon(Icons.tag)),
+            segments: [
+              ButtonSegment(value: 'achieve', label: Text(tr('Do it')), icon: const Icon(Icons.check)),
+              ButtonSegment(value: 'amount', label: Text(tr('Amount')), icon: const Icon(Icons.tag)),
             ],
             selected: {_goalType},
             onSelectionChanged: (s) => setState(() => _goalType = s.first),
@@ -400,28 +417,29 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
                   child: TextField(
                     controller: _target,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Daily target'),
+                    decoration: InputDecoration(labelText: tr('Daily target')),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: TextField(
                     controller: _unit,
-                    decoration: const InputDecoration(labelText: 'Unit (e.g. glasses)'),
+                    decoration: InputDecoration(labelText: tr('Unit (e.g. glasses)')),
                   ),
                 ),
               ],
             ),
           ],
           const SizedBox(height: 20),
-          _label('Frequency'),
+          _label(tr('Frequency')),
           DropdownButtonFormField<String>(
             initialValue: _frequencyType,
             decoration: const InputDecoration(),
-            items: const [
-              DropdownMenuItem(value: 'daily', child: Text('Every day')),
-              DropdownMenuItem(value: 'specific', child: Text('Specific days of the week')),
-              DropdownMenuItem(value: 'weekly', child: Text('A number of times per week')),
+            isExpanded: true, // or a long one runs off the screen
+            items: [
+              DropdownMenuItem(value: 'daily', child: Text(tr('Every day'))),
+              DropdownMenuItem(value: 'specific', child: Text(tr('Specific days of the week'))),
+              DropdownMenuItem(value: 'weekly', child: Text(tr('A number of times per week'))),
             ],
             onChanged: (v) => setState(() => _frequencyType = v ?? 'daily'),
           ),
@@ -432,7 +450,7 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
               children: List.generate(7, (i) {
                 final sel = _weekdays.contains(i);
                 return FilterChip(
-                  label: Text(kWeekdayLabels[i]),
+                  label: Text(tr.weekdayChip(i)),
                   selected: sel,
                   onSelected: (_) => setState(() => sel ? _weekdays.remove(i) : _weekdays.add(i)),
                 );
@@ -443,7 +461,7 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
             const SizedBox(height: 12),
             Row(
               children: [
-                const Text('Times per week: '),
+                Text(tr('Times per week: ')),
                 Expanded(
                   child: Slider(
                     value: _weeklyTarget.toDouble(),
@@ -466,7 +484,7 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
           onPressed: _saving ? null : _save,
           child: _saving
               ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2))
-              : Text(_isEdit ? 'Save changes' : 'Create habit'),
+              : Text(tr(_isEdit ? 'Save changes' : 'Create habit')),
         ),
       ),
     );

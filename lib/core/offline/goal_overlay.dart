@@ -1,4 +1,5 @@
 import '../../models/goal.dart';
+import '../date_format.dart';
 import 'queue_op.dart';
 
 /// The goals overlay — same shape and same reason as the task and list ones:
@@ -70,13 +71,36 @@ int goalPercentOf(Map<String, dynamic> g) {
   }
 }
 
+/// What the server works out a pace from, apart from the clock.
+String _figures(Map<String, dynamic> g) {
+  Object? n(Object? v) => v is num ? v.toDouble() : v;
+  return <Object?>[
+    g['progressType'],
+    n(g['targetValue']),
+    n(g['currentValue']),
+    n(g['manualProgress']),
+    n(g['taskTotal']),
+    n(g['taskCompleted']),
+    Dates.parseUtcDay(g['targetDate']),
+    g['status'],
+  ].join('|');
+}
+
 /// Rebuild `progress` for one row after a fold changed something it derives from.
-Map<String, dynamic> withRecomputedProgress(Map<String, dynamic> g) {
+/// The pace goes with the figures of [from], the row that the server worked it out
+/// for, and is dropped when they are others: the phone can't work it out.
+Map<String, dynamic> withRecomputedProgress(Map<String, dynamic> g,
+    {Map<String, dynamic>? from}) {
   final Map<String, dynamic> out = Map<String, dynamic>.from(g);
+  final Map<String, dynamic> was = from ?? g;
+  final Object? progress = was['progress'];
+  final Object? pace =
+      progress is Map && _figures(was) == _figures(out) ? progress['pace'] : null;
   final int percent = goalPercentOf(out);
   out['progress'] = <String, dynamic>{
     'percent': percent,
     'isAchieved': out['status'] == 'achieved' || percent >= 100,
+    if (pace != null) 'pace': pace,
   };
   return out;
 }
@@ -129,6 +153,10 @@ List<Goal> applyGoalQueue(
     }
     return -1;
   }
+
+  final Map<Object?, Map<String, dynamic>> served = <Object?, Map<String, dynamic>>{
+    for (final Map<String, dynamic> row in rows) row['id']: row,
+  };
 
   // Rows whose derived `progress` has to be rebuilt. Tracked by ID rather than
   // index because a delete shifts every index after it — and recomputing rows
@@ -217,6 +245,9 @@ List<Goal> applyGoalQueue(
 
       case OpKind.createTask:
       case OpKind.updateTask:
+      case OpKind.moveTask:
+      case OpKind.reopenTask:
+      case OpKind.restoreTask:
       case OpKind.completeTask:
       case OpKind.deleteTask:
       case OpKind.createList:
@@ -237,7 +268,7 @@ List<Goal> applyGoalQueue(
 
   if (dirty.isNotEmpty) {
     for (int i = 0; i < rows.length; i++) {
-      if (dirty.contains(rows[i]['id'])) rows[i] = withRecomputedProgress(rows[i]);
+      if (dirty.contains(rows[i]['id'])) rows[i] = withRecomputedProgress(rows[i], from: served[rows[i]['id']]);
     }
   }
 

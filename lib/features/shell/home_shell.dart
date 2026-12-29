@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/dashboard_provider.dart';
 import '../../providers/goals_provider.dart';
@@ -17,13 +18,14 @@ import '../../providers/write_queue_provider.dart';
 import '../../providers/share_provider.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/today_provider.dart';
-import '../dashboard/dashboard_screen.dart';
-import '../goals/goals_screen.dart';
 import '../habits/habits_screen.dart';
-import '../settings/settings_screen.dart';
+import '../more/more_screen.dart';
 import '../settings/unsent_changes_screen.dart';
 import '../tasks/task_editor_screen.dart';
 import '../tasks/tasks_screen.dart';
+import '../today/today_screen.dart';
+import '../upcoming/upcoming_screen.dart';
+import 'shell_page.dart';
 
 class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key});
@@ -32,8 +34,6 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserver {
-  int _index = 0;
-
   /// Whether the app has been off the screen. A permission dialog or the
   /// notification shade passing over it also ends in `resumed`, and is not that.
   bool _wasAway = false;
@@ -43,12 +43,13 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
   /// and the pending value is not cleared until the post-frame callback runs.
   bool _openingShare = false;
 
+  /// In the order of [ShellTab].
   static const _screens = [
+    TodayScreen(),
+    UpcomingScreen(),
     TasksScreen(),
     HabitsScreen(),
-    GoalsScreen(),
-    DashboardScreen(),
-    SettingsScreen(),
+    MoreScreen(),
   ];
 
   @override
@@ -80,43 +81,66 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
 
   void _catchUp() {
     unawaited(ref.read(serverPullProvider).pull());
-    // Check-ins made elsewhere, the percent of a goal counted from its tasks and
-    // the figures on Stats never show up as a change, so those tabs load again.
-    if (_index != 0) _refresh(_index);
+    // Settings changed on the web never show up as a change.
+    ref.read(authControllerProvider.notifier).refreshUser();
+    // Nor do check-ins made elsewhere, the percent of a goal counted from its
+    // tasks and the figures on Overview, so what shows those loads again. The
+    // pull brings the tasks.
+    switch (ref.read(shellTabProvider)) {
+      case ShellTab.today:
+        ref.read(habitsControllerProvider.notifier).refresh();
+        ref.read(dashboardControllerProvider.notifier).refresh();
+      case ShellTab.upcoming:
+        ref.read(dashboardControllerProvider.notifier).refresh(); // focus done today
+      case ShellTab.habits:
+        ref.read(habitsControllerProvider.notifier).refresh();
+      case ShellTab.tasks || ShellTab.more:
+        break;
+    }
+    // And the pages that lie over the tabs.
+    ref.read(catchUpProvider.notifier).state++;
   }
 
   void _onSelect(int i) {
-    setState(() => _index = i);
-    _refresh(i);
+    final ShellTab tab = ShellTab.values[i];
+    ref.read(shellTabProvider.notifier).state = tab;
+    _refresh(tab);
   }
 
   /// Pull fresh data for a tab (cheap, keeps derived views current).
-  void _refresh(int tab) {
+  void _refresh(ShellTab tab) {
+    void tasks() {
+      ref.read(tasksControllerProvider.notifier).refresh();
+      // These were fetched once per process in their constructors with no
+      // refresh path at all, so a tag created implicitly through the task
+      // editor never showed up as a filter chip or a suggestion until the app was
+      // restarted — and the user retyped it, creating case-variant duplicates.
+      ref.read(tagsControllerProvider.notifier).refresh();
+      ref.read(listsControllerProvider.notifier).refresh();
+    }
+
+    // Bootstrap may have opened the app optimistically without a profile
+    // (backend restarting → 502, not 401). It holds the focus goal and the hours
+    // of a day as well.
+    void profile() => ref.read(authControllerProvider.notifier).refreshUser();
+
     switch (tab) {
-      case 0:
-        ref.read(tasksControllerProvider.notifier).refresh();
-        // These were fetched once per process in their constructors with no
-        // refresh path at all, so a tag created implicitly through the task
-        // editor never showed up as a filter chip or a suggestion until the app was
-        // restarted — and the user retyped it, creating case-variant duplicates.
-        ref.read(tagsControllerProvider.notifier).refresh();
-        ref.read(listsControllerProvider.notifier).refresh();
-        ref.read(savedFiltersControllerProvider.notifier).refresh();
-        break;
-      case 4:
-        // Bootstrap may have opened the app optimistically without a profile
-        // (backend restarting → 502, not 401); this is the screen that shows it.
-        ref.read(authControllerProvider.notifier).refreshUser();
-        break;
-      case 1:
+      case ShellTab.today:
+        tasks();
         ref.read(habitsControllerProvider.notifier).refresh();
-        break;
-      case 2:
-        ref.read(goalsControllerProvider.notifier).refresh();
-        break;
-      case 3:
         ref.read(dashboardControllerProvider.notifier).refresh();
-        break;
+        profile();
+      case ShellTab.upcoming:
+        tasks();
+        ref.read(dashboardControllerProvider.notifier).refresh();
+        profile();
+      case ShellTab.tasks:
+        tasks();
+        ref.read(savedFiltersControllerProvider.notifier).refresh();
+      case ShellTab.habits:
+        ref.read(habitsControllerProvider.notifier).refresh();
+      case ShellTab.more:
+        break; // each page asks for itself
     }
   }
 
@@ -150,6 +174,9 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
   @override
   Widget build(BuildContext context) {
     ref.listen(todayProvider, (_, __) => _catchUp());
+    // Loaded from the start, so that search has them, and a copy is on the phone
+    // for when there is no signal.
+    ref.listen(goalsControllerProvider, (_, __) {});
     // Fires for a share that arrives while the app is already open...
     ref.listen(pendingSharedTaskProvider, (_, next) {
       if (next != null) _consumePendingShare();
@@ -157,6 +184,8 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     // ...and this covers the cold start, where the share was already waiting
     // before this widget existed.
     _consumePendingShare();
+
+    final int index = ref.watch(shellTabProvider).index;
 
     // Showing data read from disk because the server was unreachable. Said out
     // loud: a screen that looks completely normal while being hours stale is the
@@ -175,14 +204,15 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     final queueState = ref.watch(queueStateProvider);
     final waiting = queueState != FlushState.running;
     final bannerText = failed > 0
-        ? "$failed change${failed == 1 ? '' : 's'} couldn't be saved"
+        ? tr.count(failed, "1 change couldn't be saved", "{n} changes couldn't be saved")
         : unsent > 0
             ? (queueState == FlushState.pausedAuth
-                ? '$unsent change${unsent == 1 ? '' : 's'} waiting — sign in to send'
+                ? tr.count(unsent, '1 change waiting — sign in to send',
+                    '{n} changes waiting — sign in to send')
                 : waiting
-                    ? 'Offline — $unsent change${unsent == 1 ? '' : 's'} waiting'
-                    : 'Sending $unsent change${unsent == 1 ? '' : 's'}…')
-            : 'Offline — showing saved data';
+                    ? tr.count(unsent, 'Offline — 1 change waiting', 'Offline — {n} changes waiting')
+                    : tr.count(unsent, 'Sending 1 change…', 'Sending {n} changes…'))
+            : tr('Offline — showing saved data');
 
     return Scaffold(
       body: Column(
@@ -219,7 +249,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
                             MaterialPageRoute(
                                 builder: (_) => const UnsentChangesScreen()),
                           ),
-                          child: const Text('View'),
+                          child: Text(tr('View')),
                         ),
                     ],
                   ),
@@ -231,35 +261,53 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
               builder: (context) => MediaQuery.removePadding(
                 context: context,
                 removeTop: showBanner, // which has made room for the status bar already
-                child: IndexedStack(index: _index, children: _screens),
+                child: IndexedStack(index: index, children: _screens),
               ),
             ),
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
+      bottomNavigationBar: MediaQuery.withClampedTextScaling(
+        // A fifth of the width has room for "Upcoming" on one line and no more.
+        // The labels say the same when held.
+        // "Mendatang" and "Kebiasaan" are a letter longer than "Upcoming".
+        maxScaleFactor:
+            (MediaQuery.sizeOf(context).width / 5 / (tr.isIndonesian ? 68 : 60)).clamp(1.0, 1.3),
+        child: Theme(
+        // And on a narrow phone they need the letters close together.
+        data: Theme.of(context).copyWith(
+            textTheme: Theme.of(context).textTheme.copyWith(
+                labelMedium: Theme.of(context)
+                    .textTheme
+                    .labelMedium
+                    ?.copyWith(letterSpacing: tr.isIndonesian ? 0 : null))),
+        child: NavigationBar(
+        selectedIndex: index,
         onDestinationSelected: _onSelect,
-        destinations: const [
+        destinations: [
           NavigationDestination(
-              icon: Icon(Icons.check_circle_outline),
-              selectedIcon: Icon(Icons.check_circle),
-              label: 'Tasks'),
+              icon: const Icon(Icons.today_outlined),
+              selectedIcon: const Icon(Icons.today),
+              label: tr('Today')),
           NavigationDestination(
-              icon: Icon(Icons.local_fire_department_outlined),
-              selectedIcon: Icon(Icons.local_fire_department),
-              label: 'Habits'),
+              icon: const Icon(Icons.date_range_outlined),
+              selectedIcon: const Icon(Icons.date_range),
+              label: tr('Upcoming')),
           NavigationDestination(
-              icon: Icon(Icons.flag_outlined), selectedIcon: Icon(Icons.flag), label: 'Goals'),
+              icon: const Icon(Icons.check_circle_outline),
+              selectedIcon: const Icon(Icons.check_circle),
+              label: tr('Tasks')),
           NavigationDestination(
-              icon: Icon(Icons.insights_outlined),
-              selectedIcon: Icon(Icons.insights),
-              label: 'Stats'),
+              icon: const Icon(Icons.local_fire_department_outlined),
+              selectedIcon: const Icon(Icons.local_fire_department),
+              label: tr('Habits')),
           NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings),
-              label: 'Settings'),
+              icon: const Icon(Icons.more_horiz),
+              selectedIcon: const Icon(Icons.more_horiz),
+              label: tr('More')),
         ],
+        ),
+        ),
       ),
     );
   }

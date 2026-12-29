@@ -57,9 +57,7 @@ class ListsController extends ServerListController<TaskList> {
     return (await _queue.submit(op)).outcome;
   }
 
-  /// ONLINE-ONLY, and it has no caller anywhere in the app — see DECISIONS.md
-  /// F7. Kept because the endpoint exists; queueing it would build an offline
-  /// path for something the UI cannot do online either.
+  /// ONLINE-ONLY, see DECISIONS.md F7: needs a connection, and throws without one.
   Future<void> update(String id, {String? name, String? color}) async {
     final l = await ref.read(listRepositoryProvider).update(id, name: name, color: color);
     upsertFromServer(l.toJson());

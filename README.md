@@ -154,7 +154,10 @@ lib/
   data/         repositories: one per resource, thin wrappers over the API client
   providers/    Riverpod: core wiring + StateNotifier controllers per resource
   features/     UI: auth, shell (bottom nav), tasks (+editor, drawer, card),
-                habits (+editor), goals (+editor), dashboard, settings
+                habits (+editor), goals (+editor), dashboard, settings.
+                The app opens on Today; the bar at the bottom leads to Today,
+                Upcoming, Tasks, Habits and More (Goals, Overview, Focus timer,
+                Settings).
   widgets/      shared UI (loading/error/empty, soft card, dialogs, server-url dialog)
 ```
 

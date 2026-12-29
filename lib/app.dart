@@ -1,22 +1,70 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/l10n.dart';
+import 'core/material_indonesian.dart';
+import 'core/notifications.dart';
 import 'core/theme.dart';
 import 'features/auth/login_screen.dart';
 import 'features/shell/home_shell.dart';
 import 'providers/auth_provider.dart';
+import 'providers/language_provider.dart';
 import 'providers/reminder_poller.dart';
 import 'providers/session_provider.dart';
 import 'providers/share_provider.dart';
 import 'providers/widget_provider.dart';
 import 'providers/write_queue_provider.dart';
 
-class FocusFlowApp extends StatelessWidget {
+class FocusFlowApp extends ConsumerStatefulWidget {
   const FocusFlowApp({super.key});
 
   @override
+  ConsumerState<FocusFlowApp> createState() => _FocusFlowAppState();
+}
+
+class _FocusFlowAppState extends ConsumerState<FocusFlowApp> with WidgetsBindingObserver {
+  /// The one that is on the screen.
+  String _language = tr.code;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// The phone was set to another language.
+  @override
+  void didChangeLocales(List<Locale>? locales) => _speak();
+
+  /// The texts are not handed down the tree, so all of it is built again when the
+  /// language changes. Where somebody was, stays.
+  void _speak() {
+    if (!mounted || tr.code == _language) return;
+    _language = tr.code;
+    void again(Element element) {
+      element.markNeedsBuild();
+      element.visitChildren(again);
+    }
+
+    again(context as Element);
+    // What was handed to Android has the words in it.
+    ref.invalidate(widgetSyncProvider);
+    NotificationService.instance.sayAgain();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    ref.listen(languageProvider, (_, __) => _speak());
     return MaterialApp(
+      locale: Locale(tr.code),
+      supportedLocales: const <Locale>[Locale('en'), Locale('id')],
+      localizationsDelegates: kAppLocalizations,
       title: 'FocusFlow',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),

@@ -5,6 +5,7 @@ import '../../core/offline/queue_flusher.dart';
 import '../../providers/goals_provider.dart';
 import '../../providers/habits_provider.dart';
 import '../../widgets/common.dart';
+import '../../core/l10n.dart';
 
 /// Everything the user has tucked away, with a way back.
 ///
@@ -25,7 +26,7 @@ class ArchivedScreen extends ConsumerWidget {
     final habits = ref.watch(archivedHabitsProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Archived')),
+      appBar: AppBar(title: Text(tr('Archived'))),
       body: RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(archivedGoalsProvider);
@@ -34,13 +35,13 @@ class ArchivedScreen extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           children: [
-            Text('Goals', style: Theme.of(context).textTheme.titleMedium),
+            Text(tr('Goals'), style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             goals.when(
               loading: () => const _SectionLoading(),
               error: (e, _) => _SectionError(message: e.toString()),
               data: (list) => list.isEmpty
-                  ? const _SectionEmpty(label: 'No archived goals.')
+                  ? _SectionEmpty(label: tr('No archived goals.'))
                   : Column(
                       children: [
                         for (final g in list)
@@ -65,13 +66,13 @@ class ArchivedScreen extends ConsumerWidget {
                     ),
             ),
             const SizedBox(height: 28),
-            Text('Habits', style: Theme.of(context).textTheme.titleMedium),
+            Text(tr('Habits'), style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             habits.when(
               loading: () => const _SectionLoading(),
               error: (e, _) => _SectionError(message: e.toString()),
               data: (list) => list.isEmpty
-                  ? const _SectionEmpty(label: 'No archived habits.')
+                  ? _SectionEmpty(label: tr('No archived habits.'))
                   : Column(
                       children: [
                         for (final h in list)
@@ -126,7 +127,7 @@ class _ArchivedTileState extends State<_ArchivedTile> {
         if (outcome == SubmitOutcome.deferred) {
           showOfflineSaved(context);
         } else {
-          showInfo(context, 'Restored');
+          showInfo(context, tr('Restored'));
         }
       }
     } catch (e) {
@@ -145,7 +146,7 @@ class _ArchivedTileState extends State<_ArchivedTile> {
       trailing: _busy
           ? const SizedBox(
               width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-          : TextButton(onPressed: _restore, child: const Text('Restore')),
+          : TextButton(onPressed: _restore, child: Text(tr('Restore'))),
     );
   }
 }
@@ -172,7 +173,7 @@ class _SectionError extends StatelessWidget {
   final String message;
   @override
   Widget build(BuildContext context) => Text(
-        message,
+        tr.said(message),
         style: TextStyle(color: Theme.of(context).colorScheme.error),
       );
 }

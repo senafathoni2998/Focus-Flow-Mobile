@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -33,6 +34,7 @@ class TransportResult {
     this.body,
     this.message,
     this.retryAfterSeconds,
+    this.neverSent = false,
   });
 
   final int? status;
@@ -40,6 +42,9 @@ class TransportResult {
   final Map<String, dynamic>? body;
   final String? message;
   final int? retryAfterSeconds;
+
+  /// No connection could be made: the server cannot have heard of it.
+  final bool neverSent;
 }
 
 abstract class QueueTransport {
@@ -71,6 +76,7 @@ class ApiClientTransport implements QueueTransport {
         hadResponse: e.hadResponse,
         message: e.message,
         retryAfterSeconds: e.retryAfterSeconds,
+        neverSent: e.neverConnected,
       );
     }
   }
@@ -99,6 +105,7 @@ class QueueFlusher {
         onChanged,
     required void Function(QueuedOp op, String id, Map<String, dynamic>? row) onSent,
     required String? Function(Map<String, dynamic> task) versionUnder,
+    String? Function(Map<String, dynamic> task)? versionUnderMove,
     required void Function(Set<OpEntity> touched) onDrained,
     int Function() nowMs = _realNow,
   })  : _store = store,
@@ -107,6 +114,7 @@ class QueueFlusher {
         _onChanged = onChanged,
         _onSent = onSent,
         _versionUnder = versionUnder,
+        _versionUnderMove = versionUnderMove ?? versionUnder,
         _onDrained = onDrained,
         _nowMs = nowMs;
 
@@ -121,6 +129,9 @@ class QueueFlusher {
   /// The version of a task that the one the server has just answered with was made
   /// from, or null when something else about it is new as well.
   final String? Function(Map<String, dynamic> task) _versionUnder;
+
+  /// The same for a change of date alone.
+  final String? Function(Map<String, dynamic> task) _versionUnderMove;
   final void Function(Set<OpEntity> touched) _onDrained;
   final int Function() _nowMs;
 
@@ -195,6 +206,14 @@ class QueueFlusher {
   /// the file untouched — the queue is the user's own unsent work, not the
   /// server's cached data, and the two must not share a retention policy.
   Future<void> setScope(String? userId) {
+    // A launch asks twice: for the stored id, and again once the server has confirmed
+    // it, which can be before the file is read. One reading does for both: a second
+    // brings back what was sent, or a session that was stopped, after the first.
+    final Future<void>? underWay = _reading;
+    if (underWay != null && userId != null && userId == _store.scope) {
+      _pausedAuth = false;
+      return underWay;
+    }
     late final Future<void> reading;
     reading = _setScope(userId).whenComplete(() {
       if (identical(_reading, reading)) _reading = null;
@@ -211,14 +230,13 @@ class QueueFlusher {
     _timer = null;
     _pausedAuth = false;
     if (userId != null && userId == _account) {
-      // A launch asks twice: for the stored id, and again once the server has
-      // confirmed it. Reading the file a second time could bring back a change
-      // that was sent in between.
+      // Read already, see [setScope].
       kick();
       return;
     }
     _account = null;
     _replaced.clear();
+    _deletedHere.clear();
     _store.setScope(userId);
     // At once, not when the next one has been read. What is in here goes out under
     // the token of whoever is signed in.
@@ -317,12 +335,20 @@ class QueueFlusher {
     }
     if (op.isDelete && isLocalId(op.target)) {
       // Not while its create is on the wire, nor once that has been: a row may be
-      // there by now, which only the server can delete. `attempts` does not cover the
-      // first, because it is counted when a send FAILS.
+      // there by now, which only the server can delete.
       final bool neverSent = _doc.ops.any((QueuedOp o) =>
           o.assigns == op.target && o.attempts == 0 && o.id != _inFlightOpId);
       if (neverSent || refused != null) {
-        await _deleteHere(op.target);
+        final List<QueuedOp> before = <QueuedOp>[..._doc.ops, ..._doc.dead];
+        final Future<void> deleted = _deleteHere(op.target);
+        final Map<String, QueuedOp> after = <String, QueuedOp>{
+          for (final QueuedOp o in <QueuedOp>[..._doc.ops, ..._doc.dead]) o.id: o,
+        };
+        _deletedHere[op.id] = <(QueuedOp, QueuedOp?)>[
+          for (final QueuedOp o in before)
+            if (!identical(o, after[o.id])) (o, after[o.id]),
+        ];
+        await deleted;
         kick();
         return (outcome: SubmitOutcome.sent, response: null);
       }
@@ -332,7 +358,9 @@ class QueueFlusher {
       if (op.method == 'PATCH') return _createAgain(refused, op);
       // None of these shows on a row that was refused, so they would be made again
       // and again, and all of them count once the row is put right.
-      if (op.kind == OpKind.completeTask || isDeltaKind(op.kind)) {
+      if (op.kind == OpKind.completeTask ||
+          op.kind == OpKind.moveTask ||
+          isDeltaKind(op.kind)) {
         final String? why = refused.errorMessage;
         throw ApiException(refused.reason == DeadReason.orphaned
             ? 'What this belongs to is not on the server yet. See "Unsent changes" in Settings.'
@@ -407,9 +435,9 @@ class QueueFlusher {
         return (outcome: SubmitOutcome.deferred, response: null);
       }
 
-      _inFlightOpId = head.id;
-      _state = FlushState.running;
-      _emit();
+      if (!await _onTheWire(head)) {
+        return (outcome: SubmitOutcome.deferred, response: null);
+      }
       final String? sentUnderScope = _store.scope;
       final TransportResult res = await _send(r.op!);
       _inFlightOpId = null;
@@ -420,7 +448,8 @@ class QueueFlusher {
       // would delete one of THEIR ops. Abandoning the outcome is safe — the op
       // is still in its own account's file with its idempotency key intact, so
       // replaying it resolves whatever actually happened.
-      if (sentUnderScope != _store.scope) {
+      // The same when this queue is closed: its file may be in other hands by now.
+      if (_disposed || sentUnderScope != _store.scope) {
         _state = FlushState.idle;
         _emit();
         return (outcome: SubmitOutcome.deferred, response: null);
@@ -431,6 +460,7 @@ class QueueFlusher {
         status: res.status,
         hadResponse: res.hadResponse,
         hasRetryAfter: res.retryAfterSeconds != null,
+        attempts: head.attempts,
       );
 
       switch (outcome) {
@@ -447,9 +477,9 @@ class QueueFlusher {
         case OpOutcome.terminal:
           // Remove it WITHOUT dead-lettering. The user is looking at the editor
           // and gets the server's own message inline, exactly as before.
-          final int i = _indexOfSent(head);
-          if (i >= 0) await _commit(_doc.copyWith(ops: _without(i)));
+          await _drop(head);
           _state = FlushState.idle;
+          if (_finishedElsewhere(head, res)) _onDrained(<OpEntity>{head.entity});
           throw ApiException(
             res.message ?? 'Could not save this change.',
             statusCode: res.status,
@@ -457,11 +487,12 @@ class QueueFlusher {
           );
 
         case OpOutcome.authPaused:
+          await _setAttempts(head, head.attempts); // turned away at the door
           pauseForAuth();
           return (outcome: SubmitOutcome.deferred, response: null);
 
         case OpOutcome.retryTransport:
-          await _deferForNetwork(head);
+          await _deferForNetwork(head, neverSent: res.neverSent);
           return (outcome: SubmitOutcome.deferred, response: null);
 
         case OpOutcome.retryServer:
@@ -566,15 +597,18 @@ class QueueFlusher {
         continue;
       }
 
-      _inFlightOpId = head.id;
-      _state = FlushState.running;
-      _emit();
+      if (!await _onTheWire(head)) {
+        _state = FlushState.idle;
+        _emit();
+        return;
+      }
       final String? sentUnderScope = _store.scope;
       final TransportResult res = await _send(r.op!);
       _inFlightOpId = null;
 
       // See the note in _submitInline: the scope can change across this await.
-      if (sentUnderScope != _store.scope) {
+      // The same when this queue is closed: its file may be in other hands by now.
+      if (_disposed || sentUnderScope != _store.scope) {
         _state = FlushState.idle;
         _emit();
         return;
@@ -585,6 +619,7 @@ class QueueFlusher {
         status: res.status,
         hadResponse: res.hadResponse,
         hasRetryAfter: res.retryAfterSeconds != null,
+        attempts: head.attempts,
       );
 
       switch (outcome) {
@@ -592,6 +627,19 @@ class QueueFlusher {
           await _succeedHead(head, res, r.op!);
 
         case OpOutcome.terminal:
+          if (_finishedElsewhere(head, res)) {
+            // Ticked on the day that a change before it was to put it on.
+            if (_doc.dead.any((QueuedOp o) => o.target == head.target && o.seq < head.seq)) {
+              await _dieHead(head,
+                  status: res.status,
+                  message: 'Not finished, because a change made before it was not saved.');
+              break;
+            }
+            // Done, which is what was asked. The pull that follows says where it is.
+            _touched.add(head.entity);
+            await _drop(head);
+            break;
+          }
           // The pass CONTINUES: one rejected title must not block every other
           // write behind it forever.
           await _dieHead(head,
@@ -600,6 +648,7 @@ class QueueFlusher {
               message: res.message);
 
         case OpOutcome.authPaused:
+          await _setAttempts(head, head.attempts); // turned away at the door
           pauseForAuth();
           return;
 
@@ -608,7 +657,7 @@ class QueueFlusher {
           // would collect twenty identical failures and inflate twenty counters
           // for one cause. No budget is consumed: being offline is not a fault
           // of the write.
-          await _deferForNetwork(head);
+          await _deferForNetwork(head, neverSent: res.neverSent);
           return;
 
         case OpOutcome.retryServer:
@@ -631,24 +680,35 @@ class QueueFlusher {
   /// `isDue` stays true, so the very next trigger — a resume, another enqueue,
   /// any successful GET — re-sends immediately, and a phone with no signal
   /// hammers a dead socket on every one of them.
-  Future<void> _deferForNetwork(QueuedOp sent) async {
+  Future<void> _deferForNetwork(QueuedOp sent, {required bool neverSent}) async {
     _state = FlushState.pausedOffline;
     final Duration wait = backoffFor(_offlineStreak);
     _offlineStreak++;
     final int i = _indexOfSent(sent);
     if (i >= 0) {
       final List<QueuedOp> ops = <QueuedOp>[..._doc.ops];
+      // Taken back while it was still trying to connect, see [takeBack]: what was
+      // to do that was put behind it, and with nothing sent both only go.
+      final String? assigns = sent.assigns;
+      final bool takenBack = neverSent &&
+          sent.attempts == 0 &&
+          assigns != null &&
+          ops.any((QueuedOp o) => o.body?['of'] == assigns);
       ops[i] = ops[i].copyWith(
-        // `attempts` still increments. It counts times this op was put ON THE
-        // WIRE, which is not the same as times it was charged a budget — and
-        // the difference matters: `submit` only drops a create together with its
-        // delete at attempts == 0, because after even an unanswered send the
-        // server may hold a row that only the delete can clean up. The two
-        // budget counters below are untouched, which is what "transport
-        // failures are free" actually means.
-        attempts: ops[i].attempts + 1,
+        // `attempts` still increments (see [_onTheWire]), unless no connection
+        // could be made. It counts times this op was put ON THE WIRE, which is not
+        // the same as times it was charged a budget — and the difference matters:
+        // `submit` only drops a create together with its delete at attempts == 0,
+        // because after even an unanswered send the server may hold a row that only
+        // the delete can clean up. The two budget counters below are untouched,
+        // which is what "transport failures are free" actually means.
+        attempts: sent.attempts + (neverSent ? 0 : 1),
         nextAtMs: _nowMs() + wait.inMilliseconds,
       );
+      if (takenBack) {
+        _undone.add(sent.id);
+        ops.removeWhere((QueuedOp o) => o.id == sent.id || o.body?['of'] == assigns);
+      }
       await _commit(_doc.copyWith(ops: ops));
     }
     _state = FlushState.pausedOffline;
@@ -660,6 +720,30 @@ class QueueFlusher {
     if (_doc.ops.isEmpty) return;
     _arm(Duration(
         milliseconds: (_doc.ops.first.nextAtMs - _nowMs()).clamp(0, 1 << 30)));
+  }
+
+  /// Write down that [op] goes out now, before it does. The app can be killed while the
+  /// request is on its way, and afterwards only the file can say that the server may
+  /// have it. When no connection could be made, [_deferForNetwork] takes that back.
+  ///
+  /// False: it is not to go out, for this queue is closed or somebody else signed in.
+  Future<bool> _onTheWire(QueuedOp op) async {
+    _inFlightOpId = op.id;
+    _state = FlushState.running;
+    await _setAttempts(op, op.attempts + 1);
+    // Once this is closed there is nobody left to ask.
+    final String? uid = _disposed ? null : await _currentUserId();
+    if (!_disposed && uid != null && uid == _store.scope && _indexOfSent(op) >= 0) return true;
+    _inFlightOpId = null;
+    return false;
+  }
+
+  Future<void> _setAttempts(QueuedOp op, int attempts) async {
+    final int i = _indexOfSent(op);
+    if (i < 0) return;
+    final List<QueuedOp> ops = <QueuedOp>[..._doc.ops];
+    ops[i] = ops[i].copyWith(attempts: attempts);
+    await _commit(_doc.copyWith(ops: ops));
   }
 
   Future<TransportResult> _send(ResolvedOp op) async {
@@ -699,15 +783,22 @@ class QueueFlusher {
       _offlineStreak = 0;
       return;
     }
-    final List<QueuedOp> remaining = _without(i);
+    List<QueuedOp> remaining = _without(i);
+    List<QueuedOp> lost = const <QueuedOp>[];
     Map<String, String> idMap = _doc.idMap;
 
     final String? assigns = head.assigns;
     final String? idPath = resolved.idPath;
-    if (assigns != null && idPath != null) {
-      final String? serverId = _extractId(res.body, idPath);
-      if (serverId != null) {
-        idMap = _prune(<String, String>{...idMap, assigns: serverId});
+    if (assigns != null) {
+      final String? answer = head.kind == OpKind.completeTask
+          ? _beforeOf(res.body)
+          : (idPath == null ? null : _extractId(res.body, idPath));
+      if (answer != null) {
+        idMap = _prune(<String, String>{...idMap, assigns: answer});
+      } else if (!head.isCreate) {
+        // An older server: there is nothing to take it back with.
+        lost = _cannotTakeBack(head, remaining);
+        remaining = _notWaitingFor(head, remaining);
       }
     }
 
@@ -718,7 +809,7 @@ class QueueFlusher {
     // the end of that one would show the op gone while its list knew nothing yet,
     // and a deleted row came back for a moment. Were the app to stop right here,
     // the op is still in the file, to be sent again under the same key.
-    _doc = _doc.copyWith(
+    _doc = _buried(_doc, lost).copyWith(
       // Except an older edit, tried again while this one was on its way: it was not
       // made on what this one made, and would undo it.
       ops: remaining.map((QueuedOp o) => o.seq < head.seq ? o : _rebased(o)).toList(),
@@ -733,11 +824,17 @@ class QueueFlusher {
   }
 
   void _noteReplaced(QueuedOp op, TransportResult res) {
-    final Object? row = res.body?['task'];
+    final Object? row = _rowOf(op, res);
     if (row is! Map) return;
-    // An edit names the version it was made on. Ticking a task off does not.
-    final Object? version =
-        op.body?[kPreconditionKey] ?? _versionUnder(Map<String, dynamic>.from(row));
+    // With the start, when it is a move that is taken back.
+    final bool moved = op.kind == OpKind.moveTask ||
+        op.kind == OpKind.updateTask &&
+            (op.body?.containsKey('dueDate') ?? false) &&
+            op.body!.keys.every((String k) => k == 'dueDate' || k == 'startDate');
+    // An edit names the version it was made on. Ticking a task off or moving it
+    // does not.
+    final Object? version = op.body?[kPreconditionKey] ??
+        (moved ? _versionUnderMove : _versionUnder)(Map<String, dynamic>.from(row));
     final DateTime? before = DateTime.tryParse('$version');
     final DateTime? after = DateTime.tryParse('${row['updatedAt']}');
     // Only ever forwards, so that following the chain has an end.
@@ -757,6 +854,22 @@ class QueueFlusher {
     return op.copyWith(body: <String, dynamic>{...op.body!, kPreconditionKey: version});
   }
 
+  /// The task or other row in the answer to [op].
+  Object? _rowOf(QueuedOp op, TransportResult res) {
+    // Moving answers with a list, of the one task that was asked about.
+    if (op.kind == OpKind.moveTask) {
+      final Object? rows = res.body?['tasks'];
+      return rows is List ? rows.firstOrNull : null;
+    }
+    return res.body?[switch (op.entity) {
+      OpEntity.task => 'task',
+      OpEntity.list => 'list',
+      OpEntity.session => 'session',
+      OpEntity.goal => 'goal',
+      OpEntity.habit => 'habit',
+    }];
+  }
+
   /// Say what became of [op], with the row the server answered with, if any.
   ///
   /// The envelope key differs per entity (`{task: …}`, `{list: …}`), so this
@@ -765,14 +878,7 @@ class QueueFlusher {
   /// response, and the drawer never learned the row's real id from the queue.
   void _emitSent(QueuedOp op, TransportResult res) {
     if (_disposed) return;
-    final String envelope = switch (op.entity) {
-      OpEntity.task => 'task',
-      OpEntity.list => 'list',
-      OpEntity.session => 'session',
-      OpEntity.goal => 'goal',
-      OpEntity.habit => 'habit',
-    };
-    final Object? row = res.body?[envelope];
+    final Object? row = _rowOf(op, res);
     _onSent(
       op,
       _doc.idMap[op.target] ?? op.target,
@@ -851,7 +957,7 @@ class QueueFlusher {
     // write. Sending them would produce one 404 and one baffling dead letter per
     // dependent, all from a single cause.
     final String? assigns = head.assigns;
-    if (assigns != null) {
+    if (assigns != null && head.isCreate) {
       if (!mayExist(dying.single) &&
           remaining.any((QueuedOp o) => o.isDelete && o.target == assigns)) {
         // It was deleted while it waited, so there is nobody to tell.
@@ -873,16 +979,118 @@ class QueueFlusher {
       }
     }
 
-    List<QueuedOp> dead = <QueuedOp>[..._doc.dead, ...dying];
-    int dropped = _doc.droppedDead;
+    // What was to take back a change that never happened has nothing left to do.
+    remaining = _notWaitingFor(head, remaining);
+
+    await _commit(_buried(_doc, dying).copyWith(ops: remaining));
+  }
+
+  /// [doc] with [dying] among its dead letters.
+  QueueDoc _buried(QueueDoc doc, List<QueuedOp> dying) {
+    List<QueuedOp> dead = <QueuedOp>[...doc.dead, ...dying];
+    int dropped = doc.droppedDead;
     if (dead.length > kMaxDead) {
       // Counted, not forgotten — see QueueDoc.droppedDead.
       dropped += dead.length - kMaxDead;
       dead = dead.sublist(dead.length - kMaxDead);
     }
+    return doc.copyWith(dead: dead, droppedDead: dropped);
+  }
 
-    await _commit(
-        _doc.copyWith(ops: remaining, dead: dead, droppedDead: dropped));
+  /// What among [ops] was to take back [op], as a dead letter that says why it
+  /// cannot: it needs an answer that there is none of.
+  List<QueuedOp> _cannotTakeBack(QueuedOp op, List<QueuedOp> ops) => <QueuedOp>[
+        for (final QueuedOp o in ops)
+          if (!op.isCreate && o.deps.contains(op.assigns))
+            o.copyWith(
+              reason: DeadReason.rejected,
+              errorMessage: o.kind == OpKind.restoreTask
+                  ? "The task was deleted, and this server can't bring it back."
+                  : 'Could not take back that this task was finished.',
+              diedAtMs: _nowMs(),
+            ),
+      ];
+
+  /// A repeating task that is not on the day it was shown on any more.
+  static bool _finishedElsewhere(QueuedOp op, TransportResult res) =>
+      op.kind == OpKind.completeTask && op.body?['on'] != null && res.status == 409;
+
+  /// Take [op] out without a word, with what was waiting for its answer.
+  Future<void> _drop(QueuedOp op) async {
+    final int i = _indexOfSent(op);
+    if (i >= 0) await _commit(_doc.copyWith(ops: _notWaitingFor(op, _without(i))));
+  }
+
+  /// [ops] without those that need the answer to [op].
+  List<QueuedOp> _notWaitingFor(QueuedOp op, List<QueuedOp> ops) {
+    final String? answer = op.isCreate ? null : op.assigns;
+    if (answer == null) return ops;
+    return ops.where((QueuedOp o) => !o.deps.contains(answer)).toList();
+  }
+
+  static String? _beforeOf(Map<String, dynamic>? body) {
+    // Empty: that was the last of the series, and there is no rolling back.
+    if (body?['recurred'] == false) return '';
+    final Object? before = body?['before'];
+    return before is Map ? jsonEncode(before) : null;
+  }
+
+  // --- taking back -----------------------------------------------------------
+
+  /// What a delete took out of the queue without sending anything, by the id of
+  /// the delete: what each row was, and what was left of it.
+  final Map<String, List<(QueuedOp, QueuedOp?)>> _deletedHere =
+      <String, List<(QueuedOp, QueuedOp?)>>{};
+
+  /// The ops that were taken back while they were trying to connect.
+  final Set<String> _undone = <String>{};
+
+  /// Whether [takeBack] can still do something about [op], or has done it.
+  bool canTakeBack(QueuedOp op) =>
+      _undone.contains(op.id) ||
+      _deletedHere.containsKey(op.id) ||
+      op.assigns == null ||
+      _doc.idMap.containsKey(op.assigns) ||
+      _doc.ops.any((QueuedOp o) => o.id == op.id);
+
+  /// Take back the change that [op] made. If the server cannot have heard of it, it
+  /// only leaves the queue. Otherwise [opposite] goes in line behind it.
+  Future<void> takeBack(QueuedOp op, QueuedOp opposite) async {
+    final List<(QueuedOp, QueuedOp?)>? deleted = _deletedHere.remove(op.id);
+    if (deleted != null) return _putBack(deleted);
+
+    bool unheard(QueuedOp o) =>
+        o.id == op.id &&
+        (o.reason == DeadReason.rejected ||
+            o.reason == null && o.attempts == 0 && o.id != _inFlightOpId);
+    if (_doc.ops.any(unheard) || _doc.dead.any(unheard)) {
+      await _commit(_doc.copyWith(
+        ops: _doc.ops.where((QueuedOp o) => o.id != op.id).toList(),
+        dead: _doc.dead.where((QueuedOp o) => o.id != op.id).toList(),
+      ));
+      kick();
+      return;
+    }
+    if (canTakeBack(op)) await submit(opposite);
+  }
+
+  Future<void> _putBack(List<(QueuedOp, QueuedOp?)> deleted) async {
+    final List<QueuedOp> ops = <QueuedOp>[..._doc.ops];
+    final List<QueuedOp> dead = <QueuedOp>[..._doc.dead];
+    for (final (QueuedOp was, QueuedOp? left) in deleted) {
+      if (left != null) {
+        // Only if nothing has happened to what was left of it since.
+        final bool untouched = left.id != _inFlightOpId &&
+            (ops.any((QueuedOp o) => identical(o, left)) ||
+                dead.any((QueuedOp o) => identical(o, left)));
+        if (!untouched) continue;
+        ops.remove(left);
+        dead.remove(left);
+      }
+      (was.reason == null ? ops : dead).add(was);
+    }
+    await _commit(_doc.copyWith(ops: inOrder(ops), dead: dead));
+    kick();
   }
 
   // --- rows that the server refused ------------------------------------------

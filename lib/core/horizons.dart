@@ -1,3 +1,5 @@
+import '../models/task.dart';
+import 'date_format.dart';
 import 'package:flutter/material.dart';
 
 import 'constants.dart';
@@ -74,6 +76,17 @@ bool matchesHorizon(String horizon, DateTime? due, String status, DateTime now) 
     default:
       return true;
   }
+}
+
+/// Not to be thought of yet on [today]. What is due by then is never hidden. As
+/// `startsLater` on the web.
+bool startsLater(Task task, DateTime today) {
+  final DateTime? start = task.startDate;
+  final DateTime? due = task.dueDate;
+  return start != null &&
+      !task.isTerminal &&
+      Dates.daysBetween(today, start) > 0 &&
+      !(due != null && Dates.daysBetween(today, due) <= 0);
 }
 
 /// The web's keys and names (`SORT_OPTIONS` in its `FilterBar.tsx`).

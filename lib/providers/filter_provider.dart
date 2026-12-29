@@ -67,6 +67,11 @@ int _cmpNullableDate(DateTime? a, DateTime? b) {
   return a.compareTo(b);
 }
 
+/// Lines of quick add that the server refused, each with why, until its field is
+/// empty and can take one back.
+final refusedLinesProvider =
+    StateProvider<List<(String, String)>>((ref) => const <(String, String)>[]);
+
 /// Server truth with every pending write folded on top. EVERY task reader
 /// watches this, never `tasksControllerProvider` directly.
 ///
@@ -181,6 +186,19 @@ final visibleTasksProvider = Provider<List<Task>>((ref) {
   }
 
   return list;
+});
+
+/// Whether what cannot start yet is shown along with the rest.
+final showLaterProvider = StateProvider<bool>((ref) => false);
+
+/// What the list and the matrix show of [visibleTasksProvider], and how many of
+/// those cannot start yet. The calendar shows each on its date.
+final listedTasksProvider = Provider<({List<Task> shown, int later})>((ref) {
+  final List<Task> visible = ref.watch(visibleTasksProvider);
+  final DateTime today = ref.watch(todayProvider);
+  final List<Task> now = visible.where((Task t) => !startsLater(t, today)).toList();
+  final bool all = ref.watch(showLaterProvider);
+  return (shown: all ? visible : now, later: visible.length - now.length);
 });
 
 /// Subtasks grouped by their parent id (for progress badges + the editor).

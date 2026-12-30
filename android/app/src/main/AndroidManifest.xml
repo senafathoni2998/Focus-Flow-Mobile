@@ -14,6 +14,9 @@
          Not USE_EXACT_ALARM: nobody is asked for that one, but Google Play keeps it
          for clocks and calendars, and turns other apps down over it. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+    <!-- To be told that the phone has started. Android has forgotten every alarm by
+         then: a reminder put off for ten minutes, and the end of a focus session. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 
     <application
         android:label="FocusFlow"
@@ -96,6 +99,18 @@
         <receiver
             android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
             android:exported="false"/>
+        <!-- Sets again what is still to ring after a restart of the phone. What was to
+             ring while it was off rings at once. An update of the app takes no alarm. -->
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <!-- Some phones start in a quicker way, and say it with these. -->
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
         <!-- Takes the button on a reminder ("In 10 minutes") and has it rung again,
              without opening the app. -->
         <receiver

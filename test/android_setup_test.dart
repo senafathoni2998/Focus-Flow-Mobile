@@ -19,6 +19,17 @@ void main() {
     expect(manifest, contains('android.permission.SCHEDULE_EXACT_ALARM'));
   });
 
+  test('what is still to ring is set again after a restart', () {
+    // Android forgets every alarm then. The plugin knows them, if it is told.
+    expect(manifest, contains('android.permission.RECEIVE_BOOT_COMPLETED'));
+    final String? told = RegExp(
+            r'<receiver[^>]*flutterlocalnotifications\.ScheduledNotificationBootReceiver"[^>]*[^/]>(.*?)</receiver>',
+            dotAll: true)
+        .firstMatch(manifest)?[1];
+    expect(told, isNotNull);
+    expect(told, contains('android.intent.action.BOOT_COMPLETED'));
+  });
+
   test('a release build keeps what the plugin reads the notification back with', () {
     final String rules = File('android/app/proguard-rules.pro').readAsStringSync();
     expect(rules, contains('-keepattributes Signature'));

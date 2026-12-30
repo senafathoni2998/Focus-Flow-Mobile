@@ -47,6 +47,7 @@ manifest changes that `flutter create` does not produce and would silently disca
 | `INTERNET` | Every screen calls your backend. Without it the app builds and then fails every request with a connection error. |
 | `POST_NOTIFICATIONS` | Android 13+ needs this declared before the runtime prompt can appear. Without it due reminders stay silent with no visible cause. |
 | `SCHEDULE_EXACT_ALARM` | Announces the end of a focus session on the second, with the screen off or the app closed. From Android 14 the user has to allow it; the focus screen asks. |
+| `RECEIVE_BOOT_COMPLETED` | Android forgets every alarm when the phone restarts. With this, a reminder put off for ten minutes and the end of a focus session still ring after that. |
 | `ScheduledNotificationReceiver` | What Android wakes at that moment. Without it nothing happens, and nothing says so. |
 | `networkSecurityConfig` | Replaces `usesCleartextTraffic="true"`, which permitted plain `http` to **every host on the internet** for the sake of one LAN backend. Now split by build type — see [Cleartext and TLS](#cleartext-and-tls). |
 | `allowBackup="false"` | Tokens live in `flutter_secure_storage`, which is Keystore-backed and therefore device-bound. Android auto-backup would copy the encrypted blobs to a new device where the key does not exist, and that decryption failure is what used to pin the app on its splash screen forever. |

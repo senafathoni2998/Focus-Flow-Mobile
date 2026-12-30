@@ -219,11 +219,11 @@ void main() {
       'targetValue': 100,
     });
     await show(tester, <Map<String, dynamic>>[run]);
-    expect(find.text('42.3 / 100 km'), findsOneWidget);
+    expect(find.text('42.25 / 100 km'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     L10n.choice = LanguageChoice.id;
     addTearDown(() => L10n.choice = LanguageChoice.phone);
     await show(tester, <Map<String, dynamic>>[run]);
-    expect(find.text('42,3 / 100 km'), findsOneWidget);
+    expect(find.text('42,25 / 100 km'), findsOneWidget);
   });
 }

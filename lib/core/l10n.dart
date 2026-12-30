@@ -87,6 +87,7 @@ const List<String> kSummaryShapes = <String>[
   'Archive habit {x}',
   'Progress {d} on goal {x}',
   'Check in {d} on habit {x}',
+  'Make it {d} on habit {x}',
 ];
 
 const Map<String, String> _nameless = <String, String>{
@@ -179,16 +180,18 @@ class Translator {
       final List<String> names = <String>[for (final Match m in _blank.allMatches(shape)) m[1]!];
       return call(shape, <String, Object?>{
         for (int i = 0; i < names.length; i++)
-          names[i]: _nameless[found[i + 1]] ?? found[i + 1],
+          names[i]: names[i] == 'd'
+              ? found[i + 1]!.replaceFirst('.', ',')
+              : _nameless[found[i + 1]] ?? found[i + 1],
       });
     }
     return said(text);
   }
 
-  /// "8", "42.5" / "42,5" and "2,500,000" / "2.500.000": one decimal, if there is
-  /// something in it.
-  String number(double value) =>
-      NumberFormat('#,##0.#', isIndonesian ? 'id' : 'en').format(value);
+  /// "8", "0.25" / "0,25" and "2,500,000" / "2.500.000": no more than two decimals,
+  /// unless it is to be [exact].
+  String number(num value, {bool exact = false}) =>
+      NumberFormat(exact ? '#,##0.######' : '#,##0.##', isIndonesian ? 'id' : 'en').format(value);
 
   // ---- Days and times --------------------------------------------------------
 

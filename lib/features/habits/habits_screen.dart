@@ -9,11 +9,13 @@ import '../../core/offline/task_overlay.dart' show PendingState;
 import '../../models/habit.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/habits_provider.dart';
+import '../../providers/today_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
 import '../../widgets/look_fields.dart';
 import '../../widgets/unsaved_guard.dart';
 import '../tasks/task_actions.dart';
+import 'habit_amount.dart';
 import 'habit_detail_screen.dart';
 import '../../core/l10n.dart';
 
@@ -154,17 +156,17 @@ class _HabitCard extends ConsumerWidget {
                         tr('{n}% this month', {'n': s.monthlyRate})),
                   ],
                 ),
-                if (habit.isAmount) ...[
-                  const SizedBox(height: 4),
-                  Text(
+                if (habit.isAmount)
+                  HabitAmount(
                     tr('{done} / {target} {unit} today', {
                       'done': tr.number(s.todayAmount),
                       'target': tr.number(habit.targetAmount ?? 1),
                       'unit': habit.unit ?? '',
                     }),
-                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                    habit: habit,
+                    amount: s.todayAmount,
+                    day: ref.watch(todayProvider),
                   ),
-                ],
               ],
             ),
           ),
@@ -213,9 +215,6 @@ class _HabitCard extends ConsumerWidget {
         ],
       );
 }
-
-/// The most that the server lets a habit ask for in a day.
-const double _mostADay = 1000;
 
 /// Create / edit a habit.
 class HabitEditorScreen extends ConsumerStatefulWidget {
@@ -294,10 +293,6 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
     final target = readNumber(_target.text);
     if (_goalType == 'amount' && (target == null || target <= 0)) {
       showError(context, twoWays(_target.text) ?? tr('Enter a positive target value'));
-      return;
-    }
-    if (_goalType == 'amount' && target! > _mostADay) {
-      showError(context, tr('A habit counts to {max} at most', {'max': tr.number(_mostADay)}));
       return;
     }
     // Frequency resolution: "specific days" is a daily habit with a weekday list.

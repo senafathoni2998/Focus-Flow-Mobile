@@ -22,9 +22,9 @@ class _Habits extends HabitsController {
   Future<void> saveCopy(List<Habit> rows) async {}
 
   @override
-  Future<SubmitOutcome> checkIn(String id, {int delta = 1, DateTime? day}) async {
+  Future<SubmitOutcome> checkIn(String id, {num delta = 1, num? total, DateTime? day}) async {
     final String date = '${day ?? 'now'}'.split(' ').first;
-    asked.add('$id $date $delta');
+    asked.add('$id $date ${total == null ? '' : '=$total '}$delta');
     ref.read(pendingOpsProvider.notifier).update((List<QueuedOp> ops) => <QueuedOp>[
           ...ops,
           QueuedOp(
@@ -32,7 +32,7 @@ class _Habits extends HabitsController {
             seq: ops.length + 1,
             kind: OpKind.checkInHabit,
             target: id,
-            body: <String, dynamic>{'delta': delta, 'date': date},
+            body: <String, dynamic>{'delta': delta, 'date': date, if (total != null) 'amount': total},
             summary: 's',
             createdAtMs: 0,
           ),

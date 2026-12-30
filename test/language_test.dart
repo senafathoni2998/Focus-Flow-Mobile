@@ -171,6 +171,9 @@ void main() {
     expect(summary(OpKind.createTask, <String, dynamic>{'title': 'Buy milk'}), 'Tugas baru "Buy milk"');
     expect(summary(OpKind.deleteList, null, 'Work'), 'Hapus daftar "Work"');
     expect(summary(OpKind.deleteTask), 'Hapus tugas');
+    expect(summary(OpKind.checkInHabit, <String, dynamic>{'delta': 0.25}, 'Water'), 'Check-in +0,25 pada kebiasaan "Water"');
+    expect(summary(OpKind.checkInHabit, <String, dynamic>{'delta': 4500, 'amount': 7500}, 'Walk'),
+        'Jadikan 7500 pada kebiasaan "Walk"');
     expect(summary(OpKind.checkInHabit, <String, dynamic>{'delta': 2}, 'Read on the train'),
         'Check-in +2 pada kebiasaan "Read on the train"');
     expect(summary(OpKind.completeSession), 'Sesi fokus selesai');

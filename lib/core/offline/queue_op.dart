@@ -1,12 +1,15 @@
 import 'dart:convert';
 import 'dart:math';
 
+import '../amounts.dart';
+
 /// One pending write intent, and every policy decision the queue makes about it.
 ///
-/// This file is deliberately pure — `dart:math` and `dart:convert`. No Flutter, no
-/// IO, no Dio. Everything that decides whether a write is duplicated, lost or
-/// retried forever lives here, so the whole policy surface can be read in one
-/// sitting and covered by plain unit tests on a machine with no device attached.
+/// This file is deliberately pure — `dart:math`, `dart:convert` and the sums of
+/// `amounts.dart`. No Flutter, no IO, no Dio. Everything that decides whether a write
+/// is duplicated, lost or retried forever lives here, so the whole policy surface can
+/// be read in one sitting and covered by plain unit tests on a machine with no device
+/// attached.
 ///
 /// THE ONE RULE THAT HOLDS THE DESIGN UP: a persisted op body is NEVER rewritten.
 /// Local ids are substituted into a throwaway [ResolvedOp] at dispatch time (see
@@ -71,6 +74,14 @@ num? deltaOf(QueuedOp op) {
   if (!isDeltaKind(op.kind)) return null;
   final Object? v = op.body?['delta'];
   return v is num ? v : null;
+}
+
+/// What a check-in says that the day comes to altogether, or null when it only adds.
+/// It says what to add all the same: that is what shows which way it goes, and what a
+/// server counts that knows of no total.
+num? totalOf(QueuedOp op) {
+  final Object? v = op.body?['amount'];
+  return op.kind == OpKind.checkInHabit && v is num ? v : null;
 }
 
 /// What the flusher decided about one send.
@@ -884,6 +895,8 @@ QueuedOp createAgain(QueuedOp create, List<QueuedOp> edits) {
 ///     different days on the server and must stay two requests.
 ///   * The same direction. The server stops at 0, and a goal at 100%, after EACH of
 ///     them: at 0%, −10 and then +10 is 10%, and their sum would be nothing.
+///
+/// What was typed as the total of a day stays one: see [totalOf].
 List<QueuedOp>? coalesceDelta(
   List<QueuedOp> ops,
   QueuedOp staged, {
@@ -902,9 +915,12 @@ List<QueuedOp>? coalesceDelta(
   final num? b = deltaOf(staged);
   if (a == null || b == null || a.sign != b.sign) return null;
 
+  final num? before = totalOf(prev);
+  final num? total = totalOf(staged) ?? (before == null ? null : tidy(afterStep(before, b)));
   final Map<String, dynamic> body = <String, dynamic>{
     ...?prev.body,
-    'delta': a + b,
+    'delta': tidy(a + b),
+    if (total != null) 'amount': total,
   };
   return <QueuedOp>[
     ...ops.sublist(0, ops.length - 2),
@@ -925,7 +941,7 @@ List<QueuedOp>? coalesceDelta(
       // Rebuilt so the AMOUNT is right. One dead letter can now stand for five
       // taps, and "Discard" on it drops all five — the row has to say so.
       summary:
-          '${_deltaVerb(prev.kind)} ${_signed(body)}${_subjectTail(prev.summary)}',
+          '${_deltaVerb(prev.kind, body)} ${_counted(body)}${_subjectTail(prev.summary)}',
       createdAtMs: prev.createdAtMs,
     ),
   ];
@@ -1020,13 +1036,18 @@ String summaryFor(OpKind kind, Map<String, dynamic>? body, String fallbackTitle)
     // The AMOUNT is in the text, not just the verb. These are the only two ops
     // that can be merged, so by the time one fails it may represent five taps —
     // "Check in" would understate what the user is being asked to retry.
-    OpKind.adjustGoalProgress => 'Progress ${_signed(body)} on goal $subject',
-    OpKind.checkInHabit => 'Check in ${_signed(body)} on habit $subject',
+    OpKind.adjustGoalProgress => 'Progress ${_counted(body)} on goal $subject',
+    OpKind.checkInHabit => body?['amount'] is num
+        ? 'Make it ${_counted(body)} on habit $subject'
+        : 'Check in ${_counted(body)} on habit $subject',
   };
 }
 
-String _deltaVerb(OpKind kind) =>
-    kind == OpKind.checkInHabit ? 'Check in' : 'Progress';
+String _deltaVerb(OpKind kind, Map<String, dynamic> body) => kind != OpKind.checkInHabit
+    ? 'Progress'
+    : body['amount'] is num
+        ? 'Make it'
+        : 'Check in';
 
 /// The trailing `on habit "Drink water"` of a delta summary.
 ///
@@ -1043,9 +1064,10 @@ String _subjectTail(String summary) {
   return at >= 0 ? summary.substring(at) : '';
 }
 
-String _signed(Map<String, dynamic>? body) {
+/// "+5" and "-1", or "7500" when that was typed as the total.
+String _counted(Map<String, dynamic>? body) {
+  if (body?['amount'] case final num total) return '${tidy(total)}';
   final Object? v = body?['delta'];
   if (v is! num) return '';
-  final String n = v == v.roundToDouble() ? v.toInt().toString() : v.toString();
-  return v > 0 ? '+$n' : n;
+  return v > 0 ? '+${tidy(v)}' : '${tidy(v)}';
 }

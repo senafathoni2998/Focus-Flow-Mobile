@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/amounts.dart';
 import '../core/date_format.dart';
 import '../core/offline/queue_flusher.dart';
 import '../core/offline/queue_op.dart';
@@ -117,22 +118,25 @@ class HabitsController extends ServerListController<Habit> {
     return (await _queue.submit(op)).outcome;
   }
 
-  /// Check in [delta] (default +1) for [day], today unless it is named.
+  /// Check in [delta] (default +1) for [day], today unless it is named. When the user
+  /// said what the day comes to altogether, that is [total], and [delta] what is missing
+  /// for it on the screen.
   ///
   /// QUEUED, finally. The refusal was never about the wire — the route is
   /// key-wrapped — it was that offline the tile did not move, so the user tapped
   /// again and produced two ops with two DIFFERENT keys. The overlay now moves
   /// it, and consecutive taps merge into one op, so that second tap cannot
   /// happen for the reason it used to.
-  Future<SubmitOutcome> checkIn(String id, {int delta = 1, DateTime? day}) async {
+  Future<SubmitOutcome> checkIn(String id, {num delta = 1, num? total, DateTime? day}) async {
     // THE DAY IS FROZEN HERE, and it is the whole reason this needed care. The
     // server defaults an absent `date` to ITS today, so a tap at 23:50 that
     // sends at 00:05 would be recorded against tomorrow — Monday goes unchecked
     // and Tuesday counts twice, quietly breaking a streak the user did earn.
     // Same defect the focus timer's frozen startTime exists to prevent.
     final body = <String, dynamic>{
-      'delta': delta,
+      'delta': tidy(delta),
       'date': Dates.ymd(day ?? ref.read(clockProvider)()),
+      if (total != null) 'amount': tidy(total),
     };
     final op = QueuedOp(
       id: newOpId(),

@@ -55,11 +55,14 @@ void main() {
     expect(numberToEdit(42.195), '42,195'); // in Indonesian, as on its card
   });
 
-  test('large ones are shown in groups of three', () {
+  test('large ones are shown in groups of three, and no more than two decimals', () {
     String said(double n) => tr.number(n);
     L10n.choice = LanguageChoice.en;
-    expect(<double>[8, 42.195, 1500, 2500000, 0.5].map(said), <String>['8', '42.2', '1,500', '2,500,000', '0.5']);
+    expect(<double>[8, 42.195, 1500, 2500000, 0.25].map(said), <String>['8', '42.2', '1,500', '2,500,000', '0.25']);
     L10n.choice = LanguageChoice.id;
-    expect(<double>[8, 42.195, 1500, 2500000, 0.5].map(said), <String>['8', '42,2', '1.500', '2.500.000', '0,5']);
+    expect(<double>[8, 42.195, 1500, 2500000, 0.25].map(said), <String>['8', '42,2', '1.500', '2.500.000', '0,25']);
+    // In full where somebody has to agree to it.
+    expect(<double>[42.195, 7500, 0.125].map((double n) => tr.number(n, exact: true)),
+        <String>['42,195', '7.500', '0,125']);
   });
 }

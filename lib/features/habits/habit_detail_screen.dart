@@ -9,6 +9,7 @@ import '../../providers/habits_provider.dart';
 import '../../providers/today_provider.dart';
 import '../../providers/write_queue_provider.dart';
 import '../../widgets/common.dart';
+import 'habit_amount.dart';
 import 'habits_screen.dart';
 import '../../core/l10n.dart';
 
@@ -246,10 +247,15 @@ class _HabitDetailScreenState extends ConsumerState<HabitDetailScreen> {
             icon: const Icon(Icons.remove),
           ),
           Expanded(
-            child: Text(
-              '${tr.number(amount)} / ${tr.number(habit.targetAmount ?? 1)} ${habit.unit ?? ''}'
-                  .trim(),
-              textAlign: TextAlign.center,
+            child: Center(
+              child: HabitAmount(
+                '${tr.number(amount)} / ${tr.number(habit.targetAmount ?? 1)} ${habit.unit ?? ''}'
+                    .trim(),
+                habit: habit,
+                amount: amount,
+                day: day,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
             ),
           ),
           IconButton.filledTonal(

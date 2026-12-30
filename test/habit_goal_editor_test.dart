@@ -269,16 +269,11 @@ void main() {
     });
   });
 
-  testWidgets('a habit says how far it counts, before the server refuses it',
-      (WidgetTester tester) async {
+  testWidgets('a habit can ask for ten thousand steps', (WidgetTester tester) async {
     await open(tester, habit);
-    await tester.enterText(field('Daily target'), '2000');
+    await tester.enterText(field('Daily target'), '10000');
     await save(tester);
-    expect(saved, isEmpty);
-    expect(find.text('A habit counts to 1,000 at most'), findsOneWidget);
-    await tester.enterText(field('Daily target'), '1000');
-    await save(tester);
-    expect(saved.single['targetAmount'], 1000);
+    expect(saved.single['targetAmount'], 10000);
   });
 
   // The button of the question about a goal used to say "Delete".

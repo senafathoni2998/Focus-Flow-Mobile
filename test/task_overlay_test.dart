@@ -265,7 +265,97 @@ void main() {
         const <String, String>{},
       );
       expect(out.single.status, 'completed');
-      expect(out.single.completedAt, isNotNull);
+      expect(out.single.completedAt!.millisecondsSinceEpoch, 0, reason: 'when it was ticked off');
+    });
+
+    group('the rule of a repeating task becomes what the server makes of it', () {
+      const Map<String, dynamic> weekly = <String, dynamic>{
+        'freq': 'weekly', 'interval': 1, 'byWeekday': <int>[], 'anchorMode': 'due', //
+      };
+      final Task was = Task.fromJson(<String, dynamic>{
+        ...task('srv1').toJson(),
+        'dueDate': '2026-12-29',
+        'recurrence': <String, dynamic>{
+          ...weekly, 'until': null, 'anchorDate': '2026-12-01', 'count': 10, 'completedCount': 4, //
+        },
+      });
+      Map<String, dynamic>? ruleAfter(OpKind kind, Map<String, dynamic> body, {Task? on, Map<String, String>? ids}) =>
+          applyQueue(
+            <Task>[on ?? was],
+            <QueuedOp>[op(id: 'o1', seq: 1, kind: kind, target: 'srv1', body: body)],
+            ids ?? const <String, String>{},
+          ).single.recurrence?.toJson();
+      final Map<String, dynamic> before = was.recurrence!.toJson();
+
+      test('on another day it is counted from there, with those that are left', () {
+        expect(ruleAfter(OpKind.updateTask, <String, dynamic>{'dueDate': '2026-12-31'}),
+            <String, dynamic>{...before, 'anchorDate': '2026-12-31', 'count': 6, 'completedCount': 0});
+      });
+
+      test('it stays as it is when nothing about it changes, or only this one moves', () {
+        for (final Map<String, dynamic> body in <Map<String, dynamic>>[
+          <String, dynamic>{'title': 'x'},
+          <String, dynamic>{'dueDate': '2026-12-29'},
+          <String, dynamic>{'recurrence': 'weekly'},
+        ]) {
+          expect(ruleAfter(OpKind.updateTask, body), before, reason: '$body');
+        }
+        expect(ruleAfter(OpKind.moveTask, <String, dynamic>{'to': '2026-12-31'}), before);
+      });
+
+      test('another end keeps what was done, another rhythm begins again', () {
+        expect(
+            ruleAfter(OpKind.updateTask, <String, dynamic>{
+              'recurrence': <String, dynamic>{...weekly, 'until': '2027-03-01', 'times': 3},
+            }),
+            <String, dynamic>{...before, 'until': '2027-03-01', 'count': 7});
+        expect(ruleAfter(OpKind.updateTask, <String, dynamic>{'recurrence': 'monthly'}), <String, dynamic>{
+          ...before, 'freq': 'monthly', 'anchorDate': '2026-12-29', 'count': null, 'completedCount': 0, //
+        });
+        expect(ruleAfter(OpKind.updateTask, <String, dynamic>{'recurrence': null}), isNull);
+      });
+
+      test('a new one is counted from the day of the task', () {
+        final Task made = Task.fromJson(taskJsonFromCreateBody(
+            'local_1', <String, dynamic>{'title': 't', 'dueDate': '2026-12-30', 'recurrence': 'daily'}));
+        expect((made.recurrence!.anchorDate, made.recurrence!.completedCount), ('2026-12-30', 0));
+      });
+
+      test('one that is not finished after all has as many done as before', () {
+        final Task rolled = Task.fromJson(<String, dynamic>{
+          ...was.toJson(),
+          'dueDate': '2027-01-12',
+          'recurrence': <String, dynamic>{...before, 'completedCount': 6},
+        });
+        expect(
+            ruleAfter(OpKind.reopenTask,
+                <String, dynamic>{'of': 'local_b', 'status': 'todo', 'dueDate': '2026-12-29'},
+                on: rolled, ids: <String, String>{'local_b': '{"completedCount":4}'}),
+            before);
+      });
+    });
+
+    test('but not once a repeating task has gone on to its next day', () {
+      // Finished elsewhere, or by this very op, whose answer was lost.
+      Task on(String day) => Task.fromJson(<String, dynamic>{...task('srv1').toJson(), 'dueDate': day});
+      List<String> statusOf(Task server) => <String>[
+            for (final Task t in applyQueue(
+              <Task>[server],
+              <QueuedOp>[
+                op(
+                  id: 'o1',
+                  seq: 1,
+                  kind: OpKind.completeTask,
+                  target: 'srv1',
+                  body: <String, dynamic>{'on': '2026-12-30'},
+                ),
+              ],
+              const <String, String>{},
+            ))
+              t.status,
+          ];
+      expect(statusOf(on('2026-12-30')), <String>['completed']);
+      expect(statusOf(on('2026-12-31')), <String>['todo']);
     });
 
     test('a delete removes the row and its direct children', () {

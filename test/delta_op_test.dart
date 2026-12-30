@@ -191,6 +191,30 @@ void main() {
       expect(out.single.progress.isAchieved, isTrue);
     });
 
+    test('it counts as on paper: 1.2 less 1 is 0.2, and not 0.19999999999999996', () {
+      final List<Goal> out = applyGoalQueue(
+        <Goal>[goal('g1', type: 'numeric', current: 1.2, targetValue: 10)],
+        <QueuedOp>[
+          op(id: 'o1', seq: 1, kind: OpKind.adjustGoalProgress, target: 'g1',
+              body: <String, dynamic>{'delta': -1})
+        ],
+        const <String, String>{},
+      );
+      expect(out.single.currentValue, 0.2);
+    });
+
+    test('it counts as far as savings in rupiah go', () {
+      final List<Goal> out = applyGoalQueue(
+        <Goal>[goal('g1', type: 'numeric', current: 2500000, targetValue: 1e7)],
+        <QueuedOp>[
+          op(id: 'o1', seq: 1, kind: OpKind.adjustGoalProgress, target: 'g1',
+              body: <String, dynamic>{'delta': 1})
+        ],
+        const <String, String>{},
+      );
+      expect(out.single.currentValue, 2500001);
+    });
+
     test('a tasks-derived goal does not move, because the server returns early', () {
       final List<Goal> out = applyGoalQueue(
         <Goal>[goal('g1', type: 'tasks')],

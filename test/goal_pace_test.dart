@@ -108,7 +108,9 @@ void main() {
 
   testWidgets('the card says how far behind, and marks where it would be', (WidgetTester tester) async {
     for (final (Map<String, dynamic> goal, String says) in <(Map<String, dynamic>, String)>[
-      (row(pace: behind), '3 books behind, done by Sat, Jan 30 at this pace'),
+      (row(pace: behind), '3 books behind, done by Jan 30, 2027 at this pace'),
+      (row(pace: <String, dynamic>{'expected': 40, 'behind': 3, 'doneBy': '2026-12-30'}),
+          '3 books behind, done by Wed, Dec 30 at this pace'),
       (row(pace: <String, dynamic>{'expected': 40, 'behind': 3, 'doneBy': null}), '3 books behind'),
       (row(pace: <String, dynamic>{'expected': 20, 'behind': 0, 'doneBy': '2027-01-30'}), 'on pace'),
       (row(type: 'tasks', pace: <String, dynamic>{'expected': 40, 'behind': 1}), '1 task behind'),

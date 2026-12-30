@@ -202,6 +202,19 @@ void main() {
     expect(tester.widget<TaskEditorScreen>(find.byType(TaskEditorScreen)).task!.id, 'w');
   });
 
+  testWidgets('a late one with two times to go after this shows on the two days after today',
+      (WidgetTester tester) async {
+    await show(tester, <Task>[
+      task('p', 'Pills', '2026-12-20', 15, <String, dynamic>{
+        'recurrence': <String, dynamic>{
+          'freq': 'daily', 'anchorDate': '2026-12-18', 'count': 5, 'completedCount': 2,
+        },
+      }),
+    ]);
+    expect(find.widgetWithText(TaskCard, 'Pills'), findsOneWidget);
+    expect(find.text('Pills'), findsNWidgets(3));
+  });
+
   testWidgets('earlier and later weeks, four ahead', (WidgetTester tester) async {
     await show(tester, <Task>[task('a', 'Far', '2027-01-19')]);
     IconButton button(String tip) =>

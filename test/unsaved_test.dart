@@ -302,6 +302,7 @@ void main() {
       ('icon', (t) => tap(t, find.text('💧'))),
       ('colour', (t) => tap(t, find.byType(CircleAvatar).last)),
       ('target', (t) => t.enterText(field('Target'), '90')),
+      ('progress', (t) => t.enterText(field('So far'), '30')),
       ('unit', (t) => t.enterText(field('Unit'), 'miles')),
       ('measure', (t) => choose(t, choices, 'Linked tasks')),
       ('deadline', (t) => tap(t, find.byIcon(Icons.clear))),

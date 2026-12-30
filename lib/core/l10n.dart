@@ -185,12 +185,10 @@ class Translator {
     return said(text);
   }
 
-  /// "8" and "42.5" / "42,5": one decimal, if there is something in it.
-  String number(double value) {
-    final String said =
-        value == value.roundToDouble() ? '${value.toInt()}' : value.toStringAsFixed(1);
-    return isIndonesian ? said.replaceFirst('.', ',') : said;
-  }
+  /// "8", "42.5" / "42,5" and "2,500,000" / "2.500.000": one decimal, if there is
+  /// something in it.
+  String number(double value) =>
+      NumberFormat('#,##0.#', isIndonesian ? 'id' : 'en').format(value);
 
   // ---- Days and times --------------------------------------------------------
 

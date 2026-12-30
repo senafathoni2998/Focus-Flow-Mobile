@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:focusflow_mobile/core/date_format.dart';
 import 'package:focusflow_mobile/core/offline/queue_flusher.dart';
 import 'package:focusflow_mobile/core/theme.dart';
 import 'package:focusflow_mobile/features/tasks/task_editor_screen.dart';
@@ -55,6 +56,9 @@ class _Queue implements QueueFlusher {
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
+
+/// "Dec 28", and with the year once that is over: that goes by the real clock.
+String said(int year, int month, int day) => Dates.dayLabel(DateTime(year, month, day));
 
 Task task(Map<String, dynamic> more) =>
     Task.fromJson(<String, dynamic>{'id': 't1', 'title': 'Water plants', ...more});
@@ -123,7 +127,7 @@ void main() {
     await edit(tester, null);
     await choose(tester, 'Does not repeat', 'Weekly');
     // A task that repeats has a date: today, and no button to take it off.
-    expect(find.text('Dec 28'), findsOneWidget);
+    expect(find.text(said(2026, 12, 28)), findsOneWidget);
     expect(find.byIcon(Icons.clear), findsNothing);
     expect(chosen(tester, 'Mo'), isTrue);
 
@@ -133,7 +137,7 @@ void main() {
     await tap(tester, dayChip('Fr'));
     await tap(tester, dayChip('Mo'));
     // The date is one of the days.
-    expect(find.text('Dec 29'), findsOneWidget);
+    expect(find.text(said(2026, 12, 29)), findsOneWidget);
     expect(find.text('Count from the day it is finished'), findsNothing);
     await choose(tester, 'Never ends', 'Ends after');
     expect(field('More times'), findsOneWidget);
@@ -159,7 +163,7 @@ void main() {
     await tap(tester, dayChip('Tu'));
     expect(chosen(tester, 'Tu'), isTrue);
     expect(chosen(tester, 'Th'), isFalse);
-    expect(find.text('Dec 31'), findsOneWidget);
+    expect(find.text(said(2026, 12, 31)), findsOneWidget);
     await save(tester);
     expect(tasks.saved.single, isNot(contains('recurrence')));
   });
@@ -170,7 +174,7 @@ void main() {
     await tap(tester, find.text('Count from the day it is finished'));
     await choose(tester, 'Never ends', 'Ends on');
     // A year from the date, for what comes round that seldom.
-    expect(find.text('Dec 28, 2027'), findsOneWidget);
+    expect(find.text(said(2027, 12, 28)), findsOneWidget);
     await save(tester, made: true);
     expect(tasks.saved.single['recurrence'], <String, dynamic>{
       'freq': 'monthly',
@@ -214,20 +218,20 @@ void main() {
 
   testWidgets('"Not before" is not after the date, and moves with it', (WidgetTester tester) async {
     await edit(tester, task(<String, dynamic>{'dueDate': '2026-12-31', 'startDate': '2026-12-30'}));
-    expect(find.text('Dec 30'), findsOneWidget);
+    expect(find.text(said(2026, 12, 30)), findsOneWidget);
     Future<void> pick(String button, String day) async {
       await tap(tester, find.text(button));
       await tap(tester, find.text(day).last);
       await tap(tester, find.text('OK'));
     }
 
-    await pick('Dec 31', '29');
-    expect(find.text('Dec 29'), findsNWidgets(2));
+    await pick(said(2026, 12, 31), '29');
+    expect(find.text(said(2026, 12, 29)), findsNWidgets(2));
     // Not offered beyond the date.
-    await tap(tester, find.text('Dec 29').last);
+    await tap(tester, find.text(said(2026, 12, 29)).last);
     await tap(tester, find.text('31').last);
     await tap(tester, find.text('OK'));
-    expect(find.text('Dec 29'), findsNWidgets(2));
+    expect(find.text(said(2026, 12, 29)), findsNWidgets(2));
     await save(tester);
     expect(tasks.saved.single['startDate'], '2026-12-29');
   });

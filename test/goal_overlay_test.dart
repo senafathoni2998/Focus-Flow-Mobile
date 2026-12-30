@@ -44,6 +44,37 @@ Goal goal(String id, {String title = 'Read 12 books', int percent = 40, String s
     });
 
 void main() {
+  group('an edit that was given up', () {
+    QueuedOp edit(String of) => op(
+          id: 'e1',
+          seq: 2,
+          kind: OpKind.updateGoal,
+          target: of,
+          body: <String, dynamic>{'title': 'Read more', 'manualProgress': 80, 'currentValue': 9},
+          reason: DeadReason.expired,
+        );
+
+    test('shows what was typed, but not a progress that the server does not have', () {
+      // The form sends how far one is only when it is changed there. Shown as 80, it
+      // would look saved after a press on Save that never mentioned it.
+      final Goal g = applyGoalQueue(<Goal>[goal('g1')], <QueuedOp>[edit('g1')], const <String, String>{}).single;
+      expect((g.title, g.manualProgress, g.currentValue, g.progress.percent), ('Read more', 40, 0, 40));
+    });
+
+    test('shows all of it for a goal that is only here', () {
+      final Goal g = applyGoalQueue(
+        const <Goal>[],
+        <QueuedOp>[
+          op(id: 'c1', seq: 1, kind: OpKind.createGoal, assigns: 'local_a',
+              body: <String, dynamic>{'title': 'Read', 'progressType': 'manual'}, reason: DeadReason.rejected),
+          edit('local_a'),
+        ],
+        const <String, String>{},
+      ).single;
+      expect((g.title, g.manualProgress, g.progress.percent), ('Read more', 80, 80));
+    });
+  });
+
   group('Goal.toJson', () {
     test('carries the server-derived fields through a round trip', () {
       // If it did not, every overlaid goal would read 0% the moment any edit

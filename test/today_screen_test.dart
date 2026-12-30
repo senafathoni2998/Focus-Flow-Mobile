@@ -87,8 +87,8 @@ class _Habits extends HabitsController {
   @override
   Future<void> refresh() async {}
   @override
-  Future<SubmitOutcome> checkIn(String id, {int delta = 1, DateTime? day}) async {
-    did.add('$id $delta ${day?.toIso8601String().substring(0, 10)}');
+  Future<SubmitOutcome> checkIn(String id, {num delta = 1, num? total, DateTime? day}) async {
+    did.add('$id ${total == null ? '' : '=$total '}$delta ${day?.toIso8601String().substring(0, 10)}');
     return SubmitOutcome.sent;
   }
 }
@@ -371,7 +371,7 @@ void main() {
     ]);
     expect(find.text('Swim'), findsNothing);
     expect(find.text('1/3 this week'), findsOneWidget);
-    expect(find.text('0/8 glasses'), findsOneWidget);
+    expect(find.textContaining('0/8 glasses'), findsOneWidget);
     await tap(tester, find.byTooltip('Mark done today: Stretch'));
     await tap(tester, find.byTooltip('Undo today: Run')); // both of the two
     await tap(tester, find.byTooltip('Decrease Water')); // nothing to take off

@@ -109,6 +109,32 @@ void main() {
       expect(out.single.stats.todayDone, isFalse);
     });
 
+    test('a typed total is what the day comes to, whatever it was', () {
+      // The phone said 3000 when 7500 was typed. The web has added 500 since, and the
+      // server will make it 7500 all the same.
+      Habit after(num was, Map<String, dynamic> body) => applyHabitQueue(
+            <Habit>[habit('h1', goalType: 'amount', target: 7500, todayAmount: was.toDouble())],
+            <QueuedOp>[op(id: 'o1', seq: 1, kind: OpKind.checkInHabit, target: 'h1', body: body)],
+            const <String, String>{},
+          ).single;
+      final Map<String, dynamic> total = <String, dynamic>{...checkInBody(4500), 'amount': 7500};
+      expect(after(3500, total).stats.todayAmount, 7500);
+      expect(after(3500, total).stats.todayDone, isTrue);
+      expect(after(3500, <String, dynamic>{...checkInBody(-3500), 'amount': 0}).stats.todayAmount, 0);
+    });
+
+    test('parts add up as on paper: three times 0.1 is enough for 0.3', () {
+      final Habit out = applyHabitQueue(
+        <Habit>[habit('h1', goalType: 'amount', target: 0.3, todayAmount: 0.2)],
+        <QueuedOp>[
+          op(id: 'o1', seq: 1, kind: OpKind.checkInHabit, target: 'h1', body: checkInBody(0.1))
+        ],
+        const <String, String>{},
+      ).single;
+      expect(out.stats.todayAmount, 0.3);
+      expect(out.stats.todayDone, isTrue);
+    });
+
     test("YESTERDAY's unsent check-in does not tick TODAY's box", () {
       // The op freezes its day at enqueue. One made at 23:50 and still unsent at
       // 00:05 belongs to yesterday — folding it onto today would credit a day
@@ -338,6 +364,41 @@ void main() {
       final QueuedOp down = checkIn('o2', 2, -1);
       expect(coalesceDelta(<QueuedOp>[checkIn('o1', 1, 1), down], down), isNull);
       expect(coalesceDelta(<QueuedOp>[checkIn('o1', 1, -1), down], down)!.single.body!['delta'], -2);
+    });
+
+    test('what was typed as the total stays the total, whatever comes after it', () {
+      QueuedOp typed(String id, int seq, num delta, num total) => op(
+            id: id, seq: seq, kind: OpKind.checkInHabit, target: 'h1', key: 'k$id',
+            body: <String, dynamic>{...checkInBody(delta), 'amount': total},
+            summary: 'Make it $total on habit "Drink water"',
+          );
+      Map<String, dynamic> merged(QueuedOp a, QueuedOp b) {
+        final QueuedOp one = coalesceDelta(<QueuedOp>[a, b], b)!.single;
+        return <String, dynamic>{...one.body!, 'said': one.summary}..remove('date');
+      }
+
+      // 250 more, and then "7500 in all" when it said 3250.
+      expect(merged(checkIn('o1', 1, 250), typed('o2', 2, 4250, 7500)),
+          <String, dynamic>{'delta': 4500, 'amount': 7500, 'said': 'Make it 7500 on habit "Drink water"'});
+      // "7500 in all", and then one more.
+      expect(merged(typed('o1', 1, 4500, 7500), checkIn('o2', 2, 1)),
+          <String, dynamic>{'delta': 4501, 'amount': 7501, 'said': 'Make it 7501 on habit "Drink water"'});
+      expect(merged(typed('o1', 1, 4500, 7500), typed('o2', 2, 500, 8000)),
+          <String, dynamic>{'delta': 5000, 'amount': 8000, 'said': 'Make it 8000 on habit "Drink water"'});
+      // Nothing is the least a day can come to: the server refuses a total of -1.
+      expect(merged(typed('o1', 1, -500, 0), checkIn('o2', 2, -1)),
+          <String, dynamic>{'delta': -501, 'amount': 0, 'said': 'Make it 0 on habit "Drink water"'});
+      expect(merged(typed('o1', 1, -1.5, 0.5), checkIn('o2', 2, -1))['amount'], 0);
+      // One less is a request of its own, which comes after it.
+      final QueuedOp less = checkIn('o2', 2, -1);
+      expect(coalesceDelta(<QueuedOp>[typed('o1', 1, 4500, 7500), less], less), isNull);
+    });
+
+    test('parts of a litre leave no tail of digits', () {
+      final QueuedOp b = checkIn('o2', 2, 0.2);
+      final QueuedOp one = coalesceDelta(<QueuedOp>[checkIn('o1', 1, 0.1), b], b)!.single;
+      expect(one.body!['delta'], 0.3);
+      expect(one.summary, 'Check in +0.3 on habit "Drink water"');
     });
 
     test('it refuses an op that has already been on the wire', () {

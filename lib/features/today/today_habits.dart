@@ -9,6 +9,7 @@ import '../../models/habit.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/habits_provider.dart';
 import '../../providers/write_queue_provider.dart';
+import '../habits/habit_amount.dart';
 import '../habits/habit_detail_screen.dart';
 import '../habits/habits_screen.dart';
 
@@ -69,14 +70,6 @@ class _HabitRow extends ConsumerWidget {
     void checkIn(int delta) => saveCheckIn(context,
         () => ref.read(habitsControllerProvider.notifier).checkIn(habit.id, delta: delta, day: today));
 
-    final List<String> says = <String>[
-      if (habit.isAmount)
-        '${tr.number(s.todayAmount)}/${tr.number(habit.targetAmount ?? 1)} ${habit.unit ?? ''}'
-            .trim(),
-      if (habit.frequencyType == 'weekly')
-        tr('{done}/{target} this week', {'done': s.weeklyProgress, 'target': habit.weeklyTarget}),
-    ];
-
     return InkWell(
       onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => HabitDetailScreen(habitId: habit.id))),
@@ -91,9 +84,25 @@ class _HabitRow extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(habit.name, style: const TextStyle(fontWeight: FontWeight.w500)),
-                  if (says.isNotEmpty)
-                    Text(says.join(' · '),
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                  Wrap(
+                    spacing: 12,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (habit.isAmount)
+                        HabitAmount(
+                          '${tr.number(s.todayAmount)}/${tr.number(habit.targetAmount ?? 1)} ${habit.unit ?? ''}'
+                              .trim(),
+                          habit: habit,
+                          amount: s.todayAmount,
+                          day: today,
+                        ),
+                      if (habit.frequencyType == 'weekly')
+                        Text(
+                            tr('{done}/{target} this week',
+                                {'done': s.weeklyProgress, 'target': habit.weeklyTarget}),
+                            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    ],
+                  ),
                 ],
               ),
             ),

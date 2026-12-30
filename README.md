@@ -181,7 +181,7 @@ lib/
   subtask checklist; complete (recurring tasks roll forward); swipe-to-delete; search;
   sort; show/hide completed.
 - **Habits:** daily / specific-days / N-times-per-week; "do it" or "amount" goals; one-tap
-  check-in; streaks & this-month rate; archive/delete.
+  check-in, or an amount typed in; streaks & this-month rate; archive/delete.
 - **Goals:** manual / numeric / task-derived progress; ± adjust; achieve/reopen; deadline
   countdown; archive/delete.
 - **Dashboard:** task counts, overdue/due-today, completions, focus minutes, active goals.

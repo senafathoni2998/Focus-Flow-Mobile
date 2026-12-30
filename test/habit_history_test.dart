@@ -45,9 +45,9 @@ void main() {
   }
 
   Habit read(App app) => app.read(allHabitsProvider).single;
-  Future<SubmitOutcome> tick(App app, DateTime? day, {int delta = 1, String? id}) => app
+  Future<SubmitOutcome> tick(App app, DateTime? day, {num delta = 1, num? total, String? id}) => app
       .read(habitsControllerProvider.notifier)
-      .checkIn(id ?? read(app).id, delta: delta, day: day);
+      .checkIn(id ?? read(app).id, delta: delta, total: total, day: day);
   List<Object?> unsent(App app) =>
       app.read(pendingOpsProvider).map((QueuedOp o) => '${o.body!['date']} ${o.body!['delta']}').toList();
 
@@ -102,6 +102,35 @@ void main() {
     expect(unsent(app), <String>['2026-12-24 1', '2026-12-25 2', '2026-12-24 1']);
     expect(read(app).recent!['2026-12-24'], 2);
     expect(read(app).recent!['2026-12-25'], 2);
+  });
+
+  test('a total that was typed without a signal is what the day comes to', () async {
+    final App app = await open();
+    server.reachable = false;
+    await tick(app, DateTime(2026, 12, 24)); // the first in line may be under way
+    await tick(app, DateTime(2026, 12, 26), delta: 249.5, total: 250.5);
+    expect(read(app).recent!['2026-12-26'], 250.5);
+    await tick(app, DateTime(2026, 12, 26));
+    expect(read(app).recent!['2026-12-26'], 251.5);
+    // One request, which also says what to add, for a server that knows of no total.
+    expect(app.read(pendingOpsProvider).last.body,
+        <String, dynamic>{'delta': 250.5, 'date': '2026-12-26', 'amount': 251.5});
+
+    // Meanwhile somebody counts 100 of it on the web.
+    server.put('habits', habit(recent: <String, dynamic>{'2026-12-26': 101}));
+    server.reachable = true;
+    await app.read(queueFlusherProvider).flush(force: true);
+    await until(() => app.read(pendingOpsProvider).isEmpty, 'it to be sent');
+    expect((server.row('habits', 'h1')!['recent'] as Map)['2026-12-26'], 251.5);
+    await until(() => read(app).recent!['2026-12-26'] == 251.5, 'the answer');
+  });
+
+  test('what is missing for a total goes out as on paper', () async {
+    final App app = await open();
+    server.reachable = false;
+    await tick(app, DateTime(2026, 12, 26), delta: 0.3 - 0.1, total: 0.3); // 0.19999999999999998
+    expect(app.read(pendingOpsProvider).single.body,
+        <String, dynamic>{'delta': 0.2, 'date': '2026-12-26', 'amount': 0.3});
   });
 
   test('it is still there after a restart, and is sent for that day', () async {

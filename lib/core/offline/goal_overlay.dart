@@ -1,4 +1,5 @@
 import '../../models/goal.dart';
+import '../amounts.dart';
 import '../date_format.dart';
 import 'queue_op.dart';
 
@@ -233,9 +234,7 @@ List<Goal> applyGoalQueue(
               break;
             case 'numeric':
               final num cur = row['currentValue'] is num ? row['currentValue'] as num : 0;
-              // As on paper: 1.2 less 1 is 0.2, and not 0.19999999999999996.
-              row['currentValue'] =
-                  double.parse((cur + delta).toStringAsFixed(6)).clamp(0, 1e12).toDouble();
+              row['currentValue'] = afterStep(cur, delta);
               rows[i] = row;
               markDirty(i);
             default:

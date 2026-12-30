@@ -1,4 +1,5 @@
 import '../../models/habit.dart';
+import '../amounts.dart';
 import '../date_format.dart';
 import 'queue_op.dart';
 
@@ -8,8 +9,8 @@ import 'queue_op.dart';
 ///
 /// WHAT IS PROJECTED, AND WHERE THE LINE IS. A queued check-in moves the amount of
 /// its own day in `recent`, and if that day is today, `todayAmount` and
-/// `todayDone`. All are functions of one day alone — `max(0, amount + delta)` and
-/// `habitStats.ts:isSatisfied` — so they can be computed here to the letter.
+/// `todayDone`. All are functions of one day alone — `habitStats.ts:afterCheckIn` and
+/// `isSatisfied` — so they can be computed here to the letter.
 ///
 /// `currentStreak`, `bestStreak`, `totalDays`, `monthlyRate` and `weeklyProgress`
 /// are NOT. Each walks the full check-in history, of which this device is sent six
@@ -83,17 +84,17 @@ Map<String, dynamic> applyPatchToHabitJson(
   return out;
 }
 
-/// Apply one check-in delta to the day it was made for in `recent`. A row without
-/// a history keeps having none.
+/// Apply one check-in to the day it was made for in `recent`. [after] says what a day
+/// comes to by it. A row without a history keeps having none.
 Map<String, dynamic> applyCheckInToRecent(
   Map<String, dynamic> habit,
   String day,
-  num delta,
+  num Function(num soFar) after,
 ) {
   final Object? raw = habit['recent'];
   if (raw is! Map) return habit;
   final Map<String, dynamic> recent = Map<String, dynamic>.from(raw);
-  final num next = (recent[day] is num ? recent[day] as num : 0) + delta;
+  final num next = after(recent[day] is num ? recent[day] as num : 0);
   if (next > 0) {
     recent[day] = next;
   } else {
@@ -102,11 +103,11 @@ Map<String, dynamic> applyCheckInToRecent(
   return <String, dynamic>{...habit, 'recent': recent};
 }
 
-/// Apply one check-in delta to a habit row's `stats`, mirroring
+/// Apply one check-in to a habit row's `stats`, mirroring
 /// `checkInHabit` + `habitStats.ts:isSatisfied`.
 Map<String, dynamic> applyCheckInToHabitJson(
   Map<String, dynamic> habit,
-  num delta,
+  num Function(num soFar) after,
 ) {
   final Map<String, dynamic> out = Map<String, dynamic>.from(habit);
   final Object? raw = out['stats'];
@@ -116,10 +117,8 @@ Map<String, dynamic> applyCheckInToHabitJson(
   final Map<String, dynamic> stats =
       raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
 
-  final double current =
-      stats['todayAmount'] is num ? (stats['todayAmount'] as num).toDouble() : 0;
-  // The server's own clamp: a check-in can never drive the day negative.
-  final double next = (current + delta) < 0 ? 0 : current + delta;
+  final double next =
+      after(stats['todayAmount'] is num ? stats['todayAmount'] as num : 0).toDouble();
 
   // isSatisfied: an `amount` habit needs its target, everything else needs one.
   final double target = out['goalType'] == 'amount'
@@ -208,12 +207,14 @@ List<Habit> applyHabitQueue(
           final num? delta = deltaOf(op);
           final Object? day = op.body?['date'];
           if (i < 0 || delta == null || day is! String) break;
-          rows[i] = applyCheckInToRecent(rows[i], day, delta);
+          final num? total = totalOf(op);
+          num after(num soFar) => total == null ? afterStep(soFar, delta) : afterStep(total, 0);
+          rows[i] = applyCheckInToRecent(rows[i], day, after);
           // ONLY today's tile. The op froze its day at enqueue, so one made last
           // night and still unsent this morning belongs to YESTERDAY — folding
           // it here would tick today's box for a day the user has not touched.
           if (day != today) break;
-          rows[i] = applyCheckInToHabitJson(rows[i], delta);
+          rows[i] = applyCheckInToHabitJson(rows[i], after);
         }
 
       case OpKind.deleteHabit:

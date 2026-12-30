@@ -50,6 +50,17 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
     }
 
+    override fun onStart() {
+        super.onStart()
+        onScreen = true
+        RefreshJob.giveWay()
+    }
+
+    override fun onStop() {
+        onScreen = false
+        super.onStop()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -89,7 +100,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-        // Settings says which version is installed.
+        // Settings says which version is installed, and whoever signs in has reminders.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "focusflow/app")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -97,6 +108,10 @@ class MainActivity : FlutterActivity() {
                         val app = packageManager.getPackageInfo(packageName, 0)
                         @Suppress("DEPRECATION") // the long one needs Android 9
                         result.success("${app.versionName} (${app.versionCode})")
+                    }
+                    "refreshReminders" -> {
+                        RefreshJob.plan(applicationContext, call.arguments == true)
+                        result.success(null)
                     }
                     else -> result.notImplemented()
                 }
@@ -137,5 +152,11 @@ class MainActivity : FlutterActivity() {
             !subject.isNullOrEmpty() -> subject
             else -> null
         }
+    }
+
+    companion object {
+        /** For [RefreshJob], which runs in the same process. */
+        var onScreen = false
+            private set
     }
 }

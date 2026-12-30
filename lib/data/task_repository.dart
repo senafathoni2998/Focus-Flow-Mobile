@@ -6,8 +6,8 @@ class TaskRepository {
   TaskRepository(this._api);
   final ApiClient _api;
 
-  Future<List<Task>> list() async {
-    final data = await _api.getJson('/tasks');
+  Future<List<Task>> list({void Function()? onAnswer}) async {
+    final data = await _api.getJson('/tasks', onAnswer: onAnswer);
     return asMapList(asMap(data)['tasks']).map(Task.fromJson).toList();
   }
 

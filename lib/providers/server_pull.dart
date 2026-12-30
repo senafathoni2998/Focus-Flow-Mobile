@@ -64,6 +64,7 @@ class ServerPull {
     final String? account = queue.account;
     if (account == null) return;
 
+    final DateTime asked = _ref.read(clockProvider)();
     final SyncDelta delta;
     try {
       delta = await _ref.read(syncRepositoryProvider).since(queue.syncCursor);
@@ -89,7 +90,8 @@ class ServerPull {
             if (d.type == type) d.id,
         };
     final bool full = delta.full;
-    final TasksController tasks = _ref.read(tasksControllerProvider.notifier);
+    // Before it is applied: whoever watches the list wants to know how old it is.
+    final TasksController tasks = _ref.read(tasksControllerProvider.notifier)..askedAt = asked;
     final List<bool> landed = await Future.wait(<Future<bool>>[
       tasks.applyServerDelta(delta.tasks, gone('task'), full: full),
       tasks.forget(<String>{...gone('tag'), ...gone('list'), ...gone('goal')}),

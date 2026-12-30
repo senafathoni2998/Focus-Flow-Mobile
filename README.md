@@ -46,8 +46,10 @@ manifest changes that `flutter create` does not produce and would silently disca
 | --- | --- |
 | `INTERNET` | Every screen calls your backend. Without it the app builds and then fails every request with a connection error. |
 | `POST_NOTIFICATIONS` | Android 13+ needs this declared before the runtime prompt can appear. Without it due reminders stay silent with no visible cause. |
-| `SCHEDULE_EXACT_ALARM` | Announces the end of a focus session on the second, with the screen off or the app closed. From Android 14 the user has to allow it; the focus screen asks. |
-| `RECEIVE_BOOT_COMPLETED` | Android forgets every alarm when the phone restarts. With this, a reminder put off for ten minutes and the end of a focus session still ring after that. |
+| `SCHEDULE_EXACT_ALARM` | Rings for a reminder, and for the end of a focus session, on the second, with the screen off or the app closed. From Android 14 the user has to allow it; the focus screen asks, and so does the editor of a task with a reminder. |
+| `RECEIVE_BOOT_COMPLETED` | Android forgets every alarm when the phone restarts. With this, the reminders and the end of a focus session still ring after that. |
+| `ACCESS_NETWORK_STATE` | Lets `RefreshJob` wait until there is a network. Android refuses the job without it. |
+| `RefreshJob` | What Android runs about once an hour with the app closed: it asks the server what has changed, and sets the reminders by that. |
 | `ScheduledNotificationReceiver` | What Android wakes at that moment. Without it nothing happens, and nothing says so. |
 | `networkSecurityConfig` | Replaces `usesCleartextTraffic="true"`, which permitted plain `http` to **every host on the internet** for the sake of one LAN backend. Now split by build type — see [Cleartext and TLS](#cleartext-and-tls). |
 | `allowBackup="false"` | Tokens live in `flutter_secure_storage`, which is Keystore-backed and therefore device-bound. Android auto-backup would copy the encrypted blobs to a new device where the key does not exist, and that decryption failure is what used to pin the app on its splash screen forever. |
@@ -62,11 +64,18 @@ permission is already declared (see the table above); Android asks for the grant
 on first launch. Decline it and everything else keeps working — only reminders and
 the end of a focus session go silent.
 
-> **Foreground only.** Reminders fire while the app is running, mirroring the web
-> app's in-app dispatcher. Waking a closed app needs a push transport (FCM) and a
-> backend that can reach Google, which a self-hosted deployment may not want.
-> The end of a focus session does come with the app closed: it is known when the
-> session starts, so Android is asked for it then.
+They come with the app closed as well, and after a restart of the phone, without a push
+transport (FCM). The app hands Android an alarm for each reminder that it knows of, the
+hundred soonest, and changes them with every change of a task. While it is closed,
+`RefreshJob` asks the server about once an hour what has changed on the web, as far as
+Android lets it: an app that is hardly opened may wait for a day.
+
+> **What this cannot do.** Until the phone has asked, it does not know what happened
+> elsewhere. It can ring for a task that was finished on the web a moment ago, or after it
+> was signed out there, and not for a reminder that was set there for the next minutes. An
+> open app asks every minute.
+> Someone who stops the app in the settings of Android stops its alarms too, until the
+> app is opened again.
 
 Release builds are shrunk, and `android/app/proguard-rules.pro` keeps what the
 notification plugin needs of that. Debug builds are not, so a mistake there shows

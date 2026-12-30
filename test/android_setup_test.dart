@@ -4,8 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:focusflow_mobile/core/theme.dart';
 
-/// What the end of a focus session needs from the Android project. Each of these
+/// What reminders and the end of a focus session need from the Android project. Each of these
 /// fails without a word: the tests run without Android, and CI builds a debug APK.
+
+String _kotlin(String file) =>
+    File('android/app/src/main/kotlin/com/focusflow/mobile/$file').readAsStringSync();
 
 void main() {
   final String manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
@@ -30,6 +33,17 @@ void main() {
     expect(told, contains('android.intent.action.BOOT_COMPLETED'));
   });
 
+  test('the closed app asks which reminders are to come', () {
+    final String? job = RegExp(r'<service[^>]*RefreshJob"[^>]*/>').firstMatch(manifest)?[0];
+    expect(job, contains('android.permission.BIND_JOB_SERVICE'));
+    expect(manifest, contains('android.permission.ACCESS_NETWORK_STATE'), reason: 'or Android refuses it');
+    // By name, and nothing checks that until it runs on a phone.
+    final String kotlin = _kotlin('RefreshJob.kt'), dart = File('lib/background.dart').readAsStringSync();
+    expect(kotlin, contains('"package:focusflow_mobile/background.dart"'));
+    expect(kotlin, contains('"refreshReminders"'));
+    expect(dart, contains("@pragma('vm:entry-point')\nFuture<void> refreshReminders()"));
+  });
+
   test('a release build keeps what the plugin reads the notification back with', () {
     final String rules = File('android/app/proguard-rules.pro').readAsStringSync();
     expect(rules, contains('-keepattributes Signature'));
@@ -38,8 +52,7 @@ void main() {
   });
 
   test('Android answers everything that is asked over a channel', () {
-    final String kotlin =
-        File('android/app/src/main/kotlin/com/focusflow/mobile/MainActivity.kt').readAsStringSync();
+    final String kotlin = _kotlin('MainActivity.kt') + _kotlin('RefreshJob.kt');
     final RegExp channel = RegExp(r"MethodChannel\('([^']+)'\)");
     final RegExp call = RegExp(r"invokeMethod(?:<[^>]*>)?\(\s*'([^']+)'");
     int channels = 0;
@@ -51,7 +64,7 @@ void main() {
       }
       channels += channel.allMatches(dart).length;
     }
-    expect(channels, 3); // or the pattern has gone blind
+    expect(channels, 5); // or the pattern has gone blind
   });
 
   // Android draws it, and knows neither the theme of the app nor its texts.

@@ -102,6 +102,12 @@ class ResponseCache {
     }
   }
 
+  /// What another isolate may have written since.
+  Future<Object?> readAgain(String key) {
+    _memory.remove(key);
+    return read(key);
+  }
+
   /// Drop everything for the current scope. Called on sign-out, so the next
   /// account cannot read this one's data off disk.
   Future<void> clear() async {

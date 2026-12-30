@@ -21,7 +21,8 @@ to that server and nowhere else.
   on the device until they can be sent.
 - **Notifications:** with your permission, the app shows reminders and the end of
   a focus session as system notifications. This is local to the device; no
-  third-party push service is used.
+  third-party push service is used. So that reminders also come with the app
+  closed, Android lets it ask your server about once an hour what has changed.
 
 ## What the app does not do
 

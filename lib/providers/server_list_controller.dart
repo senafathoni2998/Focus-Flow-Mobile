@@ -25,6 +25,9 @@ abstract class ServerListController<T extends Object> extends StateNotifier<Asyn
   /// Replace that copy.
   Future<void> saveCopy(List<T> rows);
 
+  /// [rows] are what [fetch] came back with, and the list from now on.
+  void took(List<T> rows) {}
+
   T parse(Map<String, dynamic> row);
 
   String idOf(T row);
@@ -70,6 +73,7 @@ abstract class ServerListController<T extends Object> extends StateNotifier<Asyn
         return;
       }
       _waiting = false;
+      took(rows);
       final bool changed = _since.isNotEmpty;
       for (final void Function(List<T> rows) change in _since) {
         change(rows);

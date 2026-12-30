@@ -264,9 +264,32 @@ Supporting rules, each preventing something specific:
 
 ## Originally scoped out — all since shipped except where noted
 
-- **R1. Reminder delivery / local notifications.** ✅ Shipped: `lib/providers/reminder_poller.dart`
-  polls `/reminders/due` in the foreground and raises them via `flutter_local_notifications`.
-  Background delivery, with the app closed, would still need Web Push/FCM.
+- **R1. Reminder delivery / local notifications.** ✅ Shipped. Android rings by itself for the
+  reminders that the phone knows of (`lib/providers/reminder_alarms.dart`), with the app closed
+  as well. `lib/providers/reminder_poller.dart` asks for `/reminders/due` while the app is open:
+  it tells the server what has rung, and shows what was set on the web just now.
+  - **Alarms on the phone were rejected at first**, for reminders are edited on the web and a
+    closed phone would ring for one that was deleted there. Without them it rang for none, which
+    is worse. `RefreshJob` keeps that gap small: about once an hour, as Android allows, it asks
+    `GET /sync` what has changed, and sets the alarms anew.
+  - **The alarms follow from the tasks, and from nothing else** (`lib/core/reminders.dart`): from
+    those of the server, with the waiting changes of this phone over them. The app and that job
+    count in the same way, and neither remembers what it did before. Two designs that did were
+    given up, for each review found more ways in which they lost a reminder: one in which the
+    job left alone what had a change waiting, and one in which an app with an older list only
+    set what had been changed on the phone, so that Undo brought nothing back.
+  - **The app always has the newest list there is.** It can open without a signal on a list from
+    yesterday, while the job has heard more. So the job leaves what it hears in a file of its
+    own (`lib/core/news.dart`), and `alarms.json` says by news of when the alarms were set. When
+    that is newer than its list, the app puts the news in first. The job writes to no file of
+    the app, which can be running as well.
+  - **Every device rings.** An alarm cannot ask whether the browser was faster. Showing a
+    reminder twice on the *same* phone is what `alarms.json` prevents: Android does not say
+    which alarms have rung. An alarm goes by its task and its time, and not by the id of the
+    reminder: that stays the same when a repeating task goes on to its next day. Where it is
+    not certain that one was heard, it is shown: rather twice than never.
+  - **FCM is still not used.** It would close the gap for good, for the price of Google between
+    a server at home and its phone.
 - **R2. Focus / Pomodoro timer UI.** ✅ Shipped: `lib/features/focus/focus_screen.dart`.
 - **R3. Calendar & Matrix task views.** ✅ Shipped: `lib/features/tasks/calendar_view.dart`,
   `lib/features/tasks/matrix_view.dart`, beside the list view and smart-list horizons.

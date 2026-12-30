@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import 'alarm_log.dart';
 import 'l10n.dart';
 
 /// The button on a reminder, and how long it puts it off.
@@ -33,28 +34,42 @@ Future<void> onNotificationAction(NotificationResponse response) async {
   final LanguageChoice? spoken =
       LanguageChoice.values.where((LanguageChoice c) => c.name == lang).firstOrNull;
   if (spoken != null) L10n.choice = spoken;
-  await NotificationService.instance.putOff(id, '${said['title']}', '${said['body']}');
+  await NotificationService.instance
+      .putOff(id, '${said['title']}', '${said['body']}', setAlarmOf(said));
 }
+
+/// A reminder at [at] of the task [task], called [title].
+typedef Reminder = ({String task, String title, DateTime at});
+
+/// Android refuses an app more than 500. The rest follows as these have rung.
+const int kMostAlarms = 100;
+
+/// What became of the alarm for a reminder: none was set, Android has yet to ring, or it has.
+enum Alarm { none, waiting, rang }
 
 /// Device notifications: for due reminders, and for the end of a focus session.
 ///
-/// Reminders are FOREGROUND-ONLY by design: [ReminderPoller] asks the server which
-/// reminders have fired while the app is running and raises them locally. Waking
-/// a closed app needs a push transport (FCM) plus a server that can reach Google,
-/// which is a different feature with a different threat model for a self-hosted
-/// backend. Scheduling them locally instead was rejected too — reminders are
-/// edited from the web, so a phone holding a week of pre-scheduled alarms would
-/// happily fire ones the user had already deleted.
+/// Both are left to Android as soon as they are known ([remindOf], [ringAt]), so that they
+/// come with the app closed as well, and after a restart of the phone. No push transport
+/// (FCM) is needed for that, which a server at home could not use.
 ///
-/// The end of a focus session is known when it starts, and nobody else can move it,
-/// so that one IS left to Android ([ringAt]) and comes with the app closed as well.
+/// Reminders can be changed on the web, and a closed app does not hear of it. So the
+/// phone asks now and then (see background.dart), and until it has, it can ring for a task
+/// that was finished elsewhere. That is the price of not missing one. What was set on the
+/// web and rings before the phone has heard of it, [ReminderPoller] shows in an open app.
 ///
 /// Every failure path here is swallowed: notifications are an enhancement, and a
 /// device that refuses them (permission denied, OEM restrictions) must not break
 /// the rest of the app.
 class NotificationService {
   NotificationService._();
-  static final NotificationService instance = NotificationService._();
+  static NotificationService instance = NotificationService._();
+
+  /// As when Android starts the app anew. For tests.
+  @visibleForTesting
+  static void restart() => instance = NotificationService._()
+    ..log = instance.log
+    ..clock = instance.clock;
 
   static const _channelId = 'focusflow_reminders';
 
@@ -89,13 +104,17 @@ class NotificationService {
     ),
   );
 
-  /// What [onNotificationAction] needs to show it again.
-  static String _payload(String title, String body) =>
-      jsonEncode(<String, String>{
+  /// What [onNotificationAction] needs to show it again, and [remindOf] to know it by.
+  static String _payload(String title, String body, SetAlarm? alarm) => jsonEncode(<String, Object>{
         'title': title,
         'body': body,
         if (tr.isIndonesian || L10n.choice != LanguageChoice.phone) 'lang': tr.code,
+        if (alarm != null) ...jsonOfAlarm(alarm),
       });
+
+  /// Which alarms were set. Tests have a folder of their own, and a time.
+  AlarmLog log = AlarmLog();
+  DateTime Function() clock = DateTime.now;
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   bool _ready = false;
@@ -146,23 +165,20 @@ class NotificationService {
   /// counts when something is shown, and a timer can be set meanwhile.
   Future<void> _askPermission() async {
     try {
-      await _android?.requestNotificationsPermission();
+      if (await _android?.requestNotificationsPermission() == true) await checkHeard();
     } catch (e) {
       debugPrint('[notifications] permission failed: $e');
     }
   }
 
-  Future<void> show({
-    required int id,
-    required String title,
-    required String body,
-  }) async {
+  Future<void> show(Reminder r) async {
     await init();
     if (!_ready) return;
-    // The title is the app's own. The body is the task, as somebody typed it.
-    final String heading = tr.said(title);
+    final SetAlarm as = _alarmFor(r, exact: false);
+    final String title = tr('Reminder');
     try {
-      await _plugin.show(id, heading, body, _reminder, payload: _payload(heading, body));
+      await _plugin.show(_numberOf(as), title, r.title, _reminder,
+          payload: _payload(title, r.title, as));
     } catch (e) {
       debugPrint('[notifications] show failed: $e');
     }
@@ -185,30 +201,233 @@ class NotificationService {
     }
   }
 
-  /// Ring reminder [id] again in ten minutes, by Android itself.
-  Future<void> putOff(int id, String title, String body) => _inTurn('putOff', () async {
+  /// Have Android ring for [reminders], so that they come with the app closed as well: for the
+  /// soonest [kMostAlarms] of those that are still to come. Whatever else was set is taken
+  /// back. One that was put off stays for as long as its reminder is among these.
+  ///
+  /// The app does this, and the check in the background (background.dart). [asOf] is when
+  /// the server was asked for what [reminders] are from; null: nobody knows. When somebody
+  /// has heard from it since, nothing happens, and the answer is when that was.
+  Future<DateTime?> remindOf(Iterable<Reminder> reminders, {required DateTime? asOf}) async {
+    DateTime? since;
+    await _inTurn('remindOf', () async {
+      await init();
+      if (!_ready) return;
+      final int now = clock().millisecondsSinceEpoch;
+      final (asOf: DateTime? last, set: List<SetAlarm> before) = await log.read();
+      // Not one in the future: somebody has turned the clock back.
+      if (last != null &&
+          last.millisecondsSinceEpoch <= now &&
+          (asOf == null || asOf.isBefore(last))) {
+        since = last;
+        return;
+      }
+
+      final AndroidScheduleMode mode = await _mode();
+      final bool exact = mode == AndroidScheduleMode.exactAllowWhileIdle;
+      final Map<int, SetAlarm> all = <int, SetAlarm>{};
+      for (final Reminder r in reminders) {
+        final SetAlarm a = _alarmFor(r, exact: exact);
+        all.putIfAbsent(_numberOf(a), () => a);
+      }
+      SetAlarm? asked(SetAlarm a) => all.values
+          .where((SetAlarm r) => r.of == a.of && (r.task == a.task || r.title == a.title))
+          .firstOrNull;
+
+      final Map<int, SetAlarm> wanted = <int, SetAlarm>{};
+      final Set<(String, int)> said = <(String, int)>{};
+      for (final SetAlarm a in all.values.toList()..sort(_byTime)) {
+        if (wanted.length == kMostAlarms) break;
+        // Once, when the server has a task already that this phone thinks is still to be
+        // sent: it never got the answer.
+        if (a.at > now && said.add((a.title, a.at))) wanted[_numberOf(a)] = a;
+      }
+      final Map<int, _Held> held = await _alarms();
+      final List<SetAlarm> putOff = <SetAlarm>[
+        for (final SetAlarm a in <SetAlarm>{
+          ...before,
+          for (final _Held h in held.values)
+            if (h.alarm case final SetAlarm it) it,
+        })
+          if (a.at != a.of && a.at > now) a,
+      ];
+      for (final SetAlarm a in putOff) {
+        if (asked(a) case final SetAlarm its) {
+          wanted[_numberOf(a)] = (task: a.task, of: a.of, at: a.at, title: its.title, exact: exact);
+        }
+      }
+
+      final Set<int> cancelled = <int>{};
+      for (final _Held h in held.values) {
+        final SetAlarm? a = h.alarm;
+        if (a == null || wanted.containsKey(h.number)) continue;
+        // Its time has come. Either it rings any moment, or Android holds it up, and then
+        // whoever looks for due reminders shows it.
+        if (a.at <= now && a.at > now - _stale && asked(a) != null) continue;
+        await _plugin.cancel(h.number);
+        cancelled.add(h.number);
+      }
+      for (final MapEntry<int, SetAlarm>(key: number, value: a) in wanted.entries) {
+        final String title = tr('Reminder');
+        final String payload = _payload(title, a.title, a);
+        // Somebody who stops the app in the settings of Android takes its alarms along, and
+        // Android does not say so. All of them once, then.
+        if (!_handedOver || held[number]?.payload != payload) {
+          await _schedule(number, title, a.title, a.at, mode, payload);
+        }
+      }
+      _handedOver = true;
+      await _writeDown(asOf, cancelled: cancelled, putOff: putOff);
+    });
+    return since;
+  }
+
+  static int _byTime(SetAlarm a, SetAlarm b) {
+    final int by = a.at.compareTo(b.at);
+    return by != 0 ? by : a.task.compareTo(b.task);
+  }
+
+  static SetAlarm _alarmFor(Reminder r, {required bool exact}) {
+    final int at = r.at.millisecondsSinceEpoch;
+    return (task: r.task, of: at, at: at, title: r.title, exact: exact);
+  }
+
+  /// The alarms that Android has, by number, but for the timer.
+  Future<Map<int, _Held>> _alarms() async => <int, _Held>{
+        for (final PendingNotificationRequest p in await _plugin.pendingNotificationRequests())
+          if (p.id != _timerId) p.id: _Held(p),
+      };
+
+  /// Write down which alarms Android has, by what it says itself, and last of all: one that
+  /// is written down and was never set would count as rung, and be lost.
+  ///
+  /// Those that have rung since yesterday stay. While Android keeps quiet they ring and
+  /// nobody hears it, so then only those stay that were put off, which somebody must have
+  /// heard. They stay also when they are not to ring any more, because their task was
+  /// finished: that can be taken back.
+  Future<void> _writeDown(
+    DateTime? asOf, {
+    Set<int> cancelled = const <int>{},
+    List<SetAlarm> putOff = const <SetAlarm>[],
+  }) async {
+    final (asOf: DateTime? last, set: List<SetAlarm> before) = await log.read();
+    final int now = clock().millisecondsSinceEpoch;
+    final Map<int, _Held> held = await _alarms();
+    final bool heard = await showsReminders();
+    final Set<SetAlarm> set = <SetAlarm>{
+      for (final _Held h in held.values)
+        if (h.alarm case final SetAlarm a when heard || a.at != a.of) a,
+      for (final SetAlarm a in <SetAlarm>{...before, ...putOff})
+        if (!held.containsKey(_numberOf(a)) &&
+            (a.at > now
+                ? a.at != a.of
+                : heard && a.at > now - _stale && !cancelled.contains(_numberOf(a))))
+          a,
+    };
+    if (asOf?.millisecondsSinceEpoch != last?.millisecondsSinceEpoch ||
+        !setEquals(set, before.toSet())) {
+      await log.write(asOf: asOf, set: set);
+    }
+  }
+
+  /// Look again whether the alarms will be heard. That can be allowed, or forbidden, long
+  /// after they were set.
+  Future<void> checkHeard() => _inTurn('checkHeard', () async {
+        await init();
+        if (_ready) await _writeDown((await log.read()).asOf);
+      });
+
+  /// The session is over: take back what is still to ring. Nothing here would hear of it
+  /// when one of those tasks is finished. What was put off stays, and so does the timer.
+  Future<void> stopReminding() => _inTurn('stopReminding', () async {
+        for (final _Held h in (await _alarms()).values) {
+          if (h.alarm case final SetAlarm a when a.at == a.of) await _plugin.cancel(h.number);
+        }
+        await _forgetAlarms();
+      });
+
+  Future<void> _forgetAlarms() async {
+    _handedOver = false;
+    final (asOf: DateTime? asOf, set: List<SetAlarm> set) = await log.read();
+    if (asOf != null || set.isNotEmpty) await log.write(asOf: null, set: const <SetAlarm>[]);
+  }
+
+  /// Whether all alarms were set by this run of the app.
+  bool _handedOver = false;
+
+  /// After this the server does not count a reminder as due any more. In milliseconds.
+  static const int _stale = 24 * 60 * 60 * 1000;
+
+  /// Android refuses a time that is over, for instance. The others are not to suffer from
+  /// that.
+  Future<void> _schedule(int number, String title, String body, int at, AndroidScheduleMode mode,
+      String payload) async {
+    try {
+      await _plugin.zonedSchedule(
+        number,
+        title,
+        body,
+        _notBefore(DateTime.fromMillisecondsSinceEpoch(at)),
+        _reminder,
+        payload: payload,
+        androidScheduleMode: mode,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+      );
+    } catch (e) {
+      debugPrint('[notifications] no alarm at $at: $e');
+    }
+  }
+
+  /// What became of the alarm for [r], and its number.
+  ///
+  /// A task that was made without a signal had another name then. It is known by its title.
+  Future<(Alarm, int)> alarmOf(Reminder r) async {
+    final SetAlarm asked = _alarmFor(r, exact: false);
+    for (final SetAlarm a in (await log.read()).set) {
+      if (a.of != asked.of || (a.task != asked.task && a.title != asked.title)) continue;
+      final int number = _numberOf(a);
+      try {
+        final SetAlarm? held = (await _alarms())[number]?.alarm;
+        // Put off after it had rung: that is another alarm. It can be too new for the log.
+        if (a.at != a.of || (held != null && held.at != held.of)) return (Alarm.rang, number);
+        if (held != null) return (Alarm.waiting, number);
+        // With the leave to ring on the second Android takes the alarms back that need it.
+        return (a.exact && !await ringsOnTime() ? Alarm.none : Alarm.rang, number);
+      } catch (e) {
+        debugPrint('[notifications] asking for alarms failed: $e');
+        return (Alarm.none, number); // rather twice than never
+      }
+    }
+    return (Alarm.none, _numberOf(asked));
+  }
+
+  /// Take back alarm [number].
+  Future<void> dontRemind(int number) => _inTurn('dontRemind', () => _plugin.cancel(number));
+
+  /// Ring notification [number] again in ten minutes, by Android itself. [was] is the alarm
+  /// for it. Null: it is from an older version.
+  Future<void> putOff(int number, String title, String body, SetAlarm? was) =>
+      _inTurn('putOff', () async {
         await init();
         if (!_ready) return;
-        await _plugin.zonedSchedule(
-          id,
-          title,
-          body,
-          tz.TZDateTime.from(DateTime.now().add(_later), tz.UTC),
-          _reminder,
-          payload: _payload(title, body),
-          androidScheduleMode: await ringsOnTime()
-              ? AndroidScheduleMode.exactAllowWhileIdle
-              : AndroidScheduleMode.inexactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-        );
+        final int at = clock().add(_later).millisecondsSinceEpoch;
+        final AndroidScheduleMode mode = await _mode();
+        final bool exact = mode == AndroidScheduleMode.exactAllowWhileIdle;
+        final SetAlarm? now = was == null
+            ? null
+            : (task: was.task, of: was.of, at: at, title: was.title, exact: exact);
+        await _schedule(number, title, body, at, mode, _payload(title, body, now));
       });
 
   /// Take back what is still in the shade, for it names the tasks of whoever
   /// has just signed out.
   Future<void> clear() {
     _set = null;
-    return _inTurn('clear', _plugin.cancelAll);
+    return _inTurn('clear', () async {
+      await _plugin.cancelAll();
+      await _forgetAlarms();
+    });
   }
 
   /// Say that the timer is over at [end], by Android itself, so also when the app is
@@ -225,13 +444,9 @@ class NotificationService {
           _timerId,
           tr.said(title),
           tr.said(body),
-          // The plugin leaves out what is less than a second. Not before the end, then.
-          tz.TZDateTime.fromMillisecondsSinceEpoch(
-              tz.UTC, (end.microsecondsSinceEpoch + 999999) ~/ 1000000 * 1000),
+          _notBefore(end),
           _timer,
-          androidScheduleMode: await ringsOnTime()
-              ? AndroidScheduleMode.exactAllowWhileIdle
-              : AndroidScheduleMode.inexactAllowWhileIdle,
+          androidScheduleMode: await _mode(),
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
         );
@@ -277,6 +492,14 @@ class NotificationService {
   /// Whether Android would not take the last [ringAt].
   bool _refused = false;
 
+  /// The plugin leaves out what is less than a second. Not before the time, then.
+  static tz.TZDateTime _notBefore(DateTime time) => tz.TZDateTime.fromMillisecondsSinceEpoch(
+      tz.UTC, (time.microsecondsSinceEpoch + 999999) ~/ 1000000 * 1000);
+
+  Future<AndroidScheduleMode> _mode() async => await ringsOnTime()
+      ? AndroidScheduleMode.exactAllowWhileIdle
+      : AndroidScheduleMode.inexactAllowWhileIdle;
+
   /// Whether Android lets this app ring on the second. From version 14 it asks the
   /// user first, on a page of its own settings.
   Future<bool> ringsOnTime() async {
@@ -309,5 +532,31 @@ class NotificationService {
   Future<void> get idle => _told;
 }
 
-/// Stable, non-colliding notification id derived from the reminder id.
-int notificationIdFor(String reminderId) => reminderId.hashCode & 0x7fffffff;
+/// An alarm as Android has it.
+class _Held {
+  _Held(PendingNotificationRequest p)
+      : number = p.id,
+        payload = p.payload ?? '',
+        alarm = _read(p.payload);
+
+  final int number;
+  final String payload;
+
+  /// Null when an older version put it off, and did not say for what.
+  final SetAlarm? alarm;
+
+  static SetAlarm? _read(String? payload) {
+    try {
+      return setAlarmOf(jsonDecode(payload ?? ''));
+    } on FormatException {
+      return null;
+    }
+  }
+}
+
+int _numberOf(SetAlarm a) => notificationIdFor(a.task, a.of);
+
+/// Stable, non-colliding notification id for the reminder of [task] at [of], in milliseconds.
+/// By its time, and not by the id of the reminder: that stays the same when a repeating task
+/// goes on to its next day.
+int notificationIdFor(String task, int of) => '$task $of'.hashCode & 0x7fffffff;

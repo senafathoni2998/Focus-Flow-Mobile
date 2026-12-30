@@ -328,7 +328,9 @@ void main() {
             <QueuedOp>[op(id: 'e1', seq: 2, target: 'local_a', body: form)],
           ).body;
       const Map<String, dynamic> steps = <String, dynamic>{'goalType': 'amount', 'targetAmount': 10000, 'unit': 'steps'};
-      const Map<String, dynamic> run = <String, dynamic>{'progressType': 'numeric', 'targetValue': 5e9, 'unit': 'km'};
+      const Map<String, dynamic> run = <String, dynamic>{
+        'progressType': 'numeric', 'targetValue': 5e9, 'currentValue': 4e9, 'unit': 'km', //
+      };
 
       expect(sent(steps, <String, dynamic>{'goalType': 'achieve'}), <String, dynamic>{'goalType': 'achieve'});
       expect(sent(run, <String, dynamic>{'progressType': 'tasks'}), <String, dynamic>{'progressType': 'tasks'});

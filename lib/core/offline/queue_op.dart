@@ -842,7 +842,8 @@ QueuedOp createAgain(QueuedOp create, List<QueuedOp> edits) {
       // An edit has to say that a field is empty. Creating a row, it is left out.
       value == null ||
       value == '' ||
-      (!hasTarget && const <String>{'targetAmount', 'targetValue', 'unit'}.contains(field)));
+      (!hasTarget &&
+          const <String>{'targetAmount', 'targetValue', 'currentValue', 'unit'}.contains(field)));
   return QueuedOp(
     id: create.id,
     seq: create.seq,

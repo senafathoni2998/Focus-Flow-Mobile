@@ -182,6 +182,7 @@ const Map<String, String> kIndonesian = <String, String>{
   "Show {n} that can't start yet": 'Tampilkan {n} yang belum bisa dimulai',
   'Sign in': 'Masuk',
   'Specific days of the week': 'Hari tertentu dalam seminggu',
+  'So far': 'Sejauh ini',
   'Start': 'Mulai',
   'Step of {title}': 'Langkah dari {title}',
   'Stop': 'Hentikan',
@@ -337,7 +338,9 @@ const Map<String, String> kIndonesian = <String, String>{
   // ---- Said by the app only. -----------------------------------------------------
 
   '1 to {max}': '1 sampai {max}',
+  '{text} can mean {whole} or {part}. Write one of those.': '{text} bisa berarti {whole} atau {part}. Tulis salah satunya.',
   'About': 'Tentang',
+  'A habit counts to {max} at most': 'Kebiasaan dihitung paling banyak sampai {max}',
   'Account deleted': 'Akun dihapus',
   'Active goals': 'Tujuan aktif',
   'Add a subtask': 'Tambah langkah',
@@ -426,6 +429,7 @@ const Map<String, String> kIndonesian = <String, String>{
   'Enter a positive target value': 'Isi target lebih dari 0',
   'Enter a valid email': 'Isi email yang benar',
   'Enter a valid http(s) URL': 'Isi URL http(s) yang benar',
+  'Enter how far you are: 0 or more': 'Isi sejauh mana kamu sekarang: 0 atau lebih',
   'Enter your current password.': 'Isi kata sandi sekarang.',
   'Enter your password': 'Isi kata sandi',
   'Every how many days': 'Setiap berapa hari',

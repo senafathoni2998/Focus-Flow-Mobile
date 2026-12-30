@@ -21,7 +21,7 @@ const Set<String> _code = <String>{
   'manual', 'numeric', 'tasks', 'daily', 'weekly', 'specific', 'achieve', 'amount', 'primary',
   'completion', 'due', 'until', 'times', 'never', 'interval', 'week', 'today', 'all',
   'low', 'high', 'medium', 'filter', 'view:', 'view:{}', 'retry', 'copy', 'discard',
-  'en', 'id', 'in-progress', 'next7days', 'monthly', 'targetValue', 'targetAmount', 'unit',
+  'en', 'id', 'in-progress', 'next7days', 'monthly', 'targetValue', 'targetAmount', 'currentValue', 'unit',
   'manualProgress', 'http', 'title', 'description', 'priority', 'dueDate', 'listId', 'goalId', 'tags', 'reminders',
   'startDate', 'recurrence', 'parentTaskId', 'timeEstimateMin', 'status', 'name', 'icon', 'color',
   'swipe-{}', 'account {}', 'hours {}', 'every {}', 'ends {}{}',

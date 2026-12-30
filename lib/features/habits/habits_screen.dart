@@ -214,6 +214,9 @@ class _HabitCard extends ConsumerWidget {
       );
 }
 
+/// The most that the server lets a habit ask for in a day.
+const double _mostADay = 1000;
+
 /// Create / edit a habit.
 class HabitEditorScreen extends ConsumerStatefulWidget {
   const HabitEditorScreen({super.key, this.habit});
@@ -290,7 +293,11 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
     }
     final target = readNumber(_target.text);
     if (_goalType == 'amount' && (target == null || target <= 0)) {
-      showError(context, tr('Enter a positive target value'));
+      showError(context, twoWays(_target.text) ?? tr('Enter a positive target value'));
+      return;
+    }
+    if (_goalType == 'amount' && target! > _mostADay) {
+      showError(context, tr('A habit counts to {max} at most', {'max': tr.number(_mostADay)}));
       return;
     }
     // Frequency resolution: "specific days" is a daily habit with a weekday list.
@@ -405,7 +412,7 @@ class _HabitEditorScreenState extends ConsumerState<HabitEditorScreen> {
                 Expanded(
                   child: TextField(
                     controller: _target,
-                    keyboardType: TextInputType.number,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(labelText: tr('Daily target')),
                   ),
                 ),

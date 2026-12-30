@@ -189,7 +189,17 @@ List<Goal> applyGoalQueue(
           final int i = indexOf(op.target);
           final Map<String, dynamic>? body = op.body;
           if (i < 0 || body == null) break;
-          rows[i] = applyPatchToGoalJson(rows[i], body);
+          // Of an edit that was given up, how far one is does not count, no more than a
+          // tap on "+": the server has another, and the form says it only when it is
+          // changed there. A goal that is only here has no other.
+          final bool isHereOnly = !served.containsKey(rows[i]['id']);
+          rows[i] = applyPatchToGoalJson(rows[i], <String, dynamic>{
+            for (final MapEntry<String, dynamic> field in body.entries)
+              if (!isDead ||
+                  isHereOnly ||
+                  !const <String>{'currentValue', 'manualProgress'}.contains(field.key))
+                field.key: field.value,
+          });
           // An edit can move manualProgress, targetValue or progressType, all of
           // which the percent is derived from.
           markDirty(i);
@@ -223,7 +233,9 @@ List<Goal> applyGoalQueue(
               break;
             case 'numeric':
               final num cur = row['currentValue'] is num ? row['currentValue'] as num : 0;
-              row['currentValue'] = (cur + delta).clamp(0, 1000000).toDouble();
+              // As on paper: 1.2 less 1 is 0.2, and not 0.19999999999999996.
+              row['currentValue'] =
+                  double.parse((cur + delta).toStringAsFixed(6)).clamp(0, 1e12).toDouble();
               rows[i] = row;
               markDirty(i);
             default:

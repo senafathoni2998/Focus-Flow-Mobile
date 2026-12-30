@@ -211,7 +211,7 @@ class _GoalCard extends ConsumerWidget {
           ),
           if (pace != null) ...[
             const SizedBox(height: 2),
-            Text(_paceLine(pace),
+            Text(_paceLine(pace, ref.watch(todayProvider).year),
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
           ],
           if (!goal.isTasks) ...[
@@ -238,7 +238,7 @@ class _GoalCard extends ConsumerWidget {
     );
   }
 
-  String _paceLine(GoalPace pace) {
+  String _paceLine(GoalPace pace, int thisYear) {
     if (pace.behind == 0) return tr('on pace');
     final String behind = goal.isTasks
         ? tr.count(pace.behind, '1 task behind', '{n} tasks behind')
@@ -250,7 +250,10 @@ class _GoalCard extends ConsumerWidget {
     final DateTime? by = Dates.parse(pace.doneBy);
     return by == null
         ? behind
-        : tr('{behind}, done by {day} at this pace', {'behind': behind, 'day': tr.day(by)});
+        : tr('{behind}, done by {day} at this pace', {
+            'behind': behind,
+            'day': by.year == thisYear ? tr.day(by) : tr.dateWithYear(by),
+          });
   }
 
   String _deadline(int days) {
@@ -272,6 +275,7 @@ class GoalEditorScreen extends ConsumerStatefulWidget {
 class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
   late final TextEditingController _title;
   late final TextEditingController _desc;
+  late final TextEditingController _soFar;
   late final TextEditingController _target;
   late final TextEditingController _unit;
 
@@ -282,7 +286,7 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
   DateTime? _targetDate;
   bool _saving = false;
 
-  late final List<TextEditingController> _typed = [_title, _desc, _target, _unit];
+  late final List<TextEditingController> _typed = [_title, _desc, _soFar, _target, _unit];
 
   /// All that is entered here, now and when the form was opened.
   List<Object?> _entered() => [
@@ -299,6 +303,7 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
     final g = widget.goal;
     _title = TextEditingController(text: g?.title ?? '');
     _desc = TextEditingController(text: g?.description ?? '');
+    _soFar = TextEditingController(text: numberToEdit(g?.currentValue ?? 0));
     _target = TextEditingController(text: g?.targetValue != null ? numberToEdit(g!.targetValue!) : '');
     _unit = TextEditingController(text: g?.unit ?? '');
     _icon = g?.icon ?? '🎯';
@@ -313,6 +318,7 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
   void dispose() {
     _title.dispose();
     _desc.dispose();
+    _soFar.dispose();
     _target.dispose();
     _unit.dispose();
     super.dispose();
@@ -337,7 +343,12 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
     }
     final target = readNumber(_target.text);
     if (_progressType == 'numeric' && (target == null || target <= 0)) {
-      showError(context, tr('Enter a positive target value'));
+      showError(context, twoWays(_target.text) ?? tr('Enter a positive target value'));
+      return;
+    }
+    final soFar = readNumber(_soFar.text);
+    if (_progressType == 'numeric' && (soFar == null || soFar < 0)) {
+      showError(context, twoWays(_soFar.text) ?? tr('Enter how far you are: 0 or more'));
       return;
     }
     final body = <String, dynamic>{
@@ -347,6 +358,12 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
       'color': _color,
       'progressType': _progressType,
       'targetDate': _targetDate != null ? Dates.ymd(_targetDate!) : null,
+      // How far one is, only when it was changed here: it may have gone up elsewhere in
+      // the meantime.
+      if (_progressType == 'numeric' && soFar != (widget.goal?.currentValue ?? 0))
+        'currentValue': soFar,
+      if (_progressType == 'manual' && _manualProgress != (widget.goal?.manualProgress ?? 0))
+        'manualProgress': _manualProgress,
       if (_progressType == 'numeric') 'targetValue': target,
       // Send an explicit null when cleared, like `description` above. Omitting the
       // key entirely meant goalService's `if (k in v)` allowlist never wrote it, so
@@ -354,7 +371,6 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
       // from the web, which posts `unit: ... || null`.
       if (_progressType == 'numeric')
         'unit': _unit.text.trim().isEmpty ? null : _unit.text.trim(),
-      if (_progressType == 'manual') 'manualProgress': _manualProgress,
     };
     setState(() => _saving = true);
     try {
@@ -456,21 +472,15 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
             const SizedBox(height: 12),
             Row(
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _target,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(labelText: tr('Target')),
-                  ),
-                ),
+                Expanded(child: _number(_soFar, tr('So far'))),
                 const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: _unit,
-                    decoration: InputDecoration(labelText: tr('Unit')),
-                  ),
-                ),
+                Expanded(child: _number(_target, tr('Target'))),
               ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _unit,
+              decoration: InputDecoration(labelText: tr('Unit')),
             ),
           ],
           if (_progressType == 'manual') ...[
@@ -531,6 +541,12 @@ class _GoalEditorScreenState extends ConsumerState<GoalEditorScreen> {
       ),
     );
   }
+
+  Widget _number(TextEditingController field, String label) => TextField(
+        controller: field,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(labelText: label),
+      );
 
   Widget _label(String t) =>
       Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(t, style: const TextStyle(fontWeight: FontWeight.w600)));

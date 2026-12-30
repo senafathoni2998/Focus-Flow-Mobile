@@ -224,7 +224,7 @@ class _WeekViewState extends ConsumerState<WeekView> {
       later: <String, List<DateTime>>{
         for (final Task t in open)
           if (t.recurrence != null && t.dueDate != null)
-            t.id: laterOccurrences(t.recurrence!, t.dueDate!, until),
+            t.id: laterOccurrences(t.recurrence!, t.dueDate!, until, today: today),
       },
     );
 

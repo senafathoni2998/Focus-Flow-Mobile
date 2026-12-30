@@ -123,6 +123,9 @@ DateTime _addMonths(DateTime d, int n) {
   return d.day < end.day ? DateTime(end.year, end.month, d.day) : end;
 }
 
+/// The most days that one of each can take.
+const Map<String, int> _longest = <String, int>{'daily': 1, 'weekly': 7, 'monthly': 31, 'yearly': 366};
+
 /// The next day strictly after [from] that the rule says, or null when there is
 /// none any more. `computeNextOccurrence` of the web's `recurrence.ts`; with
 /// [today], a daily one that is late goes on after it.
@@ -137,10 +140,13 @@ DateTime _addMonths(DateTime d, int n) {
 
   DateTime inSeries(DateTime Function(DateTime, int) add, DateTime after) {
     if (!anchored) return add(after, interval);
-    while (!add(anchor, interval * number).isAfter(after)) {
-      number++; // put off past the next one
+    DateTime date;
+    while (!(date = add(anchor, interval * number)).isAfter(after)) {
+      // Put off past the next one. By centuries, if the year was mistyped: as many at once
+      // as are over for certain.
+      number += max(1, Dates.daysBetween(date, after) ~/ (interval * _longest[rule.freq]!));
     }
-    return add(anchor, interval * number);
+    return date;
   }
 
   final DateTime next;
@@ -165,18 +171,22 @@ DateTime _addMonths(DateTime d, int n) {
   return (date: next, number: number);
 }
 
-/// The days after [from] on which it will be due, up to [until].
-List<DateTime> laterOccurrences(RecurrenceSummary rule, DateTime from, DateTime until) {
+/// The days after [from] on which it will be due, up to [until]: the first 999. One that
+/// is late at [today] goes on as if it were done then, as the server has it.
+List<DateTime> laterOccurrences(RecurrenceSummary rule, DateTime from, DateTime until,
+    {DateTime? today}) {
   final List<DateTime> dates = <DateTime>[];
   RecurrenceSummary at = rule;
-  DateTime day = from;
-  while (true) {
-    final ({DateTime date, int number})? next = nextOccurrence(at, day);
-    if (next == null || next.date.isAfter(until)) return dates;
+  DateTime day =
+      rule.anchorMode == 'completion' && today != null && today.isAfter(from) ? today : from;
+  while (dates.length < 999) {
+    final ({DateTime date, int number})? next = nextOccurrence(at, day, today: today);
+    if (next == null || next.date.isAfter(until)) break;
     dates.add(next.date);
     day = next.date;
     at = at.after(next.number);
   }
+  return dates;
 }
 
 /// The next day after [from] with one of these weekdays, in every [interval]th week

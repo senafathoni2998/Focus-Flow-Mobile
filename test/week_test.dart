@@ -248,11 +248,55 @@ void main() {
           <String>['1/4', '1/11', '1/18', '1/25']);
     });
 
+    group('of one that is late, as if it were done today:', () {
+      final DateTime due = day(2026, 12, 20);
+      final DateTime today = day(2026, 12, 29);
+      List<String> late(RecurrenceSummary r, [DateTime? from]) => <String>[
+            for (final DateTime x
+                in laterOccurrences(r, from ?? due, day(2027, 1, 6), today: today))
+              '${x.month}/${x.day}',
+          ];
+      const String first = '2026-12-20';
+
+      test('it still has as many times left as it had', () {
+        expect(late(rule('daily', anchor: first, count: 3)), <String>['12/30', '12/31']);
+      });
+
+      test('what is counted from the day it is finished is counted from today', () {
+        expect(late(rule('daily', interval: 3, mode: 'completion', anchor: first)),
+            <String>['1/1', '1/4']);
+        expect(late(rule('weekly', mode: 'completion', anchor: first)), <String>['1/5']);
+        // Not late: it will be done on its day.
+        expect(
+            late(rule('daily', interval: 3, mode: 'completion', anchor: first), day(2026, 12, 31)),
+            <String>['1/3', '1/6']);
+      });
+
+      test('a week stays where it is', () {
+        expect(late(rule('weekly', anchor: first)), <String>['12/27', '1/3']);
+      });
+    });
+
     test('ends with the series', () {
       expect(days(rule('weekly', anchor: mon, count: 3), d(mon), day(2027, 1, 25)), <String>['1/4', '1/11']);
       expect(days(rule('weekly', anchor: mon, until: '2027-01-11'), d(mon), day(2027, 1, 25)),
           <String>['1/4', '1/11']);
       expect(days(rule('nonsense'), d(mon), day(2027, 1, 25)), isEmpty);
+    });
+
+    test('a year that was mistyped does not take for ever', () {
+      final Stopwatch clock = Stopwatch()..start();
+      for (final RecurrenceSummary r in <RecurrenceSummary>[
+        rule('weekly', anchor: '0202-12-28'),
+        rule('daily', interval: 2, anchor: '0202-12-28'),
+        rule('weekly', byWeekday: <int>[1], anchor: '0202-12-28'),
+        rule('daily', mode: 'completion', anchor: '0202-12-28'),
+      ]) {
+        final List<DateTime> found =
+            laterOccurrences(r, day(202, 12, 28), day(2027, 1, 25), today: day(2026, 12, 28));
+        expect(found.length, lessThanOrEqualTo(999), reason: r.freq);
+      }
+      expect(clock.elapsedMilliseconds, lessThan(3000));
     });
 
     test('a short month clamps and the next long one recovers', () {

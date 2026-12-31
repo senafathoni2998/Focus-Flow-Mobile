@@ -206,6 +206,7 @@ void main() {
     bool dark = false,
     Map<String, PendingState> waiting = const <String, PendingState>{},
     FocusState? focus,
+    DateTime? now,
   }) async {
     tester.view
       ..physicalSize = size
@@ -213,7 +214,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
       overrides: <Override>[
-        clockProvider.overrideWithValue(() => DateTime(2026, 12, 28, 9)),
+        clockProvider.overrideWithValue(() => now ?? DateTime(2026, 12, 28, 9)),
         tasksControllerProvider.overrideWith((Ref ref) => tasks = _Tasks(ref, rows)),
         habitsControllerProvider.overrideWith((Ref ref) => habits = _Habits(ref, daily)),
         listsControllerProvider.overrideWith((Ref ref) => _Lists(ref)),
@@ -439,6 +440,26 @@ void main() {
     expect(head.top, inInclusiveRange(0, 200));
     expect(find.byType(DayHoursSection), findsOneWidget);
   });
+
+  // Finished at two at night it counts for the day that is just over, as the server and
+  // the reminders have it. The page went by the calendar, and was a day off until four.
+  for (final (int hour, String again, String after) in const <(int, String, String)>[
+    (2, 'Dec 30', 'Dec 31'),
+    (9, 'Dec 31', 'Jan 1'),
+  ]) {
+    testWidgets('Upcoming says when a late one comes back that is finished now, at $hour',
+        (WidgetTester tester) async {
+      await show(tester, home: const UpcomingScreen(), now: DateTime(2026, 12, 28, hour), rows: <Task>[
+        task('w', 'Water the plants', '2026-12-26', <String, dynamic>{
+          'recurrence': <String, dynamic>{'freq': 'daily', 'interval': 3, 'anchorMode': 'completion'},
+        }),
+      ]);
+      // The late one is on today, and then it is there once more.
+      final double y = tester.getTopLeft(find.text('Water the plants').at(1)).dy;
+      expect(y, greaterThan(tester.getTopLeft(find.text(again)).dy));
+      expect(y, lessThan(tester.getTopLeft(find.text(after)).dy));
+    });
+  }
 
   // Long names and many of everything, on small phones, with large text.
   for (final Size size in const <Size>[Size(320, 640), Size(360, 800)]) {

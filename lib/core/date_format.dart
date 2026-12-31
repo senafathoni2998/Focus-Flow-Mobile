@@ -44,6 +44,10 @@ class Dates {
 
   static DateTime startOfDay(DateTime d) => DateTime(d.year, d.month, d.day);
 
+  /// The day that something finished at [at] is done on: at one at night the one that is
+  /// just over. `dayDone` of the web's `recurrence.ts`.
+  static DateTime dayDone(DateTime at) => startOfDay(at.subtract(const Duration(hours: 4)));
+
   /// How many days [to] comes after [from], going by the calendar. Counted in UTC,
   /// where every day has 24 hours.
   static int daysBetween(DateTime from, DateTime to) =>

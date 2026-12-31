@@ -54,9 +54,8 @@ List<Reminder> nextRemindersOf(List<Task> server, List<Task> here) {
       continue;
     }
     // Counted from the day it was finished, and not from today, or it is a day later every
-    // day. What is ticked off at one at night belongs to the day that is just over, as
-    // `completeTask` of the web has it.
-    final DateTime day = Dates.startOfDay(done.subtract(const Duration(hours: 4)));
+    // day.
+    final DateTime day = Dates.dayDone(done);
     final DateTime? date =
         nextOccurrence(rule, rule.anchorMode == 'completion' ? day : due, today: day)?.date;
     if (date == null) continue;

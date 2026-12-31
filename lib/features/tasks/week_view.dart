@@ -214,17 +214,17 @@ class _WeekViewState extends ConsumerState<WeekView> {
         all.where((Task t) => t.parentTaskId == null && !t.isTerminal).toList();
     final List<int> hours = ref.watch(focusSettingsProvider).dayMinutes;
     final DateTime until = DateTime(today.year, today.month, today.day + 7 * _weeks);
+    final DateTime now = ref.watch(clockProvider)();
     final Week week = planWeek(
       from: DateTime(today.year, today.month, today.day + 7 * _on),
       today: today,
       tasks: open,
       dayMinutes: hours,
-      leftToday: leftToday(
-          hours[today.weekday % 7], ref.watch(clockProvider)(), _done(all, today)),
+      leftToday: leftToday(hours[today.weekday % 7], now, _done(all, today)),
       later: <String, List<DateTime>>{
         for (final Task t in open)
           if (t.recurrence != null && t.dueDate != null)
-            t.id: laterOccurrences(t.recurrence!, t.dueDate!, until, today: today),
+            t.id: laterOccurrences(t.recurrence!, t.dueDate!, until, today: Dates.dayDone(now)),
       },
     );
 

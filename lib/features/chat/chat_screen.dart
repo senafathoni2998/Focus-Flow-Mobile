@@ -177,11 +177,9 @@ class _Bubble extends StatelessWidget {
         child: message.pending
             ? const SizedBox(
                 width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-            // What the assistant and the person said stays as it is. A failure is
-            // the app's to say, and so is the word that stands for no answer.
-            : Text(message.failed || (!mine && message.content == 'Done.')
-                ? tr.said(message.content)
-                : message.content),
+            // What the person said stays as it is, and what the assistant did too. A
+            // failure is the app's to say, and so is what the server says without it.
+            : Text(mine ? message.content : tr.said(message.content)),
       ),
     );
   }

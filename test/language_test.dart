@@ -165,6 +165,12 @@ void main() {
     expect(tr.said('This is not on the server yet (Task not found). Open it and save it first.'),
         'Ini belum ada di server (Tugas tidak ditemukan). Buka lalu simpan dulu.');
     expect(tr.said('Something nobody has heard of'), 'Something nobody has heard of');
+    // Why the assistant has no answer.
+    expect(tr.said('Groq takes no more questions for the next 29 minutes.'),
+        'Groq tidak menerima pertanyaan lagi selama 29 menit ke depan.');
+    expect(
+        tr.said('Groq no longer offers the model openai/gpt-oss-120b. Pick another provider in Settings, or set GROQ_MODEL on the server.'),
+        'Groq tidak lagi menyediakan model openai/gpt-oss-120b. Pilih penyedia lain di Pengaturan, atau isi GROQ_MODEL di server.');
 
     String summary(OpKind kind, [Map<String, dynamic>? body, String title = '']) =>
         tr.summary(summaryFor(kind, body, title));

@@ -6,9 +6,11 @@ import '../core/date_format.dart';
 import '../core/offline/queue_flusher.dart';
 import '../core/offline/queue_op.dart';
 import '../core/offline/task_overlay.dart';
+import '../core/news.dart';
 import '../models/task.dart';
 import 'providers.dart';
 import 'server_list_controller.dart';
+import 'today_provider.dart';
 import 'write_queue_provider.dart';
 
 /// What became of a change that can be taken back. [canUndo] is false when the
@@ -29,8 +31,38 @@ class TasksController extends ServerListController<Task> {
 
   QueueFlusher get _queue => ref.read(queueFlusherProvider);
 
+  /// When the server was asked for what is here. Null: it is from disk, and nobody knows.
+  DateTime? askedAt;
+
+  /// The same for each of its answers, for one that was overtaken is not taken.
+  final Expando<DateTime> _asked = Expando<DateTime>();
+
   @override
-  Future<List<Task>> fetch() => ref.read(taskRepositoryProvider).list();
+  Future<List<Task>> fetch() async {
+    final DateTime now = ref.read(clockProvider)();
+    bool answered = false;
+    final List<Task> rows =
+        await ref.read(taskRepositoryProvider).list(onAnswer: () => answered = true);
+    if (answered) _asked[rows] = now;
+    return rows;
+  }
+
+  @override
+  void took(List<Task> rows) => askedAt = _asked[rows] ?? askedAt;
+
+  /// Put in what the check in the background has heard, now that somebody has heard more by
+  /// [asOf] than this list says. False: that was this app itself, or there was nothing new.
+  Future<bool> takeNews(DateTime asOf) async {
+    final News? news = News.of(await ref.read(responseCacheProvider).readAgain(News.key));
+    // Signed out meanwhile, or the server has answered.
+    if (!mounted || askedAt?.isAfter(asOf) == true) return true;
+    // Newer than that, when the check was cut off before it had set anything.
+    final bool newest = news != null && !news.asOf.isBefore(asOf);
+    askedAt = newest ? news.asOf : asOf;
+    if (!newest || (news.tasks.isEmpty && news.deleted.isEmpty && !news.full)) return false;
+    return applyServerDelta(news.tasks, news.deleted, full: news.full);
+  }
+
   @override
   Future<void> saveCopy(List<Task> rows) => ref.read(taskRepositoryProvider).saveCopy(rows);
   @override

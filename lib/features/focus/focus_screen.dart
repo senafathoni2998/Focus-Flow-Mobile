@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/l10n.dart';
+import '../../widgets/allow_alarms.dart';
 import '../../widgets/common.dart';
 import '../../core/theme.dart';
 import '../../providers/auth_provider.dart';
@@ -153,23 +154,10 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
             ],
           ),
 
-          if (ref.watch(ringsOnTimeProvider).valueOrNull == false) ...[
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    tr('With the screen off, Android can be minutes late to tell you that time is up.'),
-                    style: TextStyle(color: scheme.outline),
-                  ),
-                ),
-                TextButton(
-                  onPressed: ctrl.askToRingOnTime,
-                  child: Text(tr('Allow alarms')),
-                ),
-              ],
-            ),
-          ],
+          AllowAlarms(
+            tr('With the screen off, Android can be minutes late to tell you that time is up.'),
+            ask: ctrl.askToRingOnTime,
+          ),
 
           if (s.error != null) ...[
             const SizedBox(height: 16),

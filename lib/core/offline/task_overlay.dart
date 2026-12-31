@@ -1,5 +1,9 @@
+import 'dart:convert';
+import 'dart:math';
+
 import '../../models/task.dart';
 import '../date_format.dart';
+import '../json.dart';
 import '../recurrence.dart';
 import 'queue_op.dart';
 
@@ -19,11 +23,60 @@ import 'queue_op.dart';
 /// What the row badge shows.
 enum PendingState { queued, sending, failed }
 
-/// The rule that the server will make of what a request says in `recurrence`.
-Map<String, dynamic>? _ruleJson(Object? raw) {
-  final Repeat? r = Repeat.of(raw);
-  if (r == null) return null;
-  return <String, dynamic>{...r.toJson(), 'count': r.times, 'completedCount': 0};
+/// The day by which the series of [row] is counted.
+String? _seriesDay(Map<String, dynamic> row) => _day(row['dueDate']) ?? _day(row['startDate']);
+
+String? _day(Object? date) {
+  final DateTime? d = Dates.parse(date);
+  return d == null ? null : Dates.ymd(d);
+}
+
+/// The rule of a task that is on [day] from now on, as `writeRule` of the web's
+/// `recurrenceService.ts` makes it: [had] is the one it had on the day [was], and [says]
+/// what a request says in `recurrence`. That is nothing when there is no [says], and that
+/// it does not repeat when it is null.
+Object? _ruleOn(String? day, {Object? had, String? was, (Object?,)? says}) {
+  if (says == (null,)) return null;
+  final Repeat? wanted = Repeat.of(says?.$1);
+  final RecurrenceSummary? rule =
+      had is Map ? RecurrenceSummary.fromJson(had.cast<String, dynamic>()) : null;
+  Map<String, dynamic> fromHere(Map<String, dynamic> it, int? times) =>
+      <String, dynamic>{...it, 'count': times, 'anchorDate': day, 'completedCount': 0};
+
+  if (rule == null) return wanted == null ? null : fromHere(wanted.toJson(), wanted.times);
+  final int? left = rule.count == null ? null : max(1, rule.count! - rule.completedCount);
+  // The word of the rule that it has is no change to it.
+  if (wanted == null || says?.$1 == rule.freq) {
+    return day == was ? had : fromHere(rule.toJson(), left);
+  }
+  if (day != was || !wanted.comesAsOftenAs(rule.repeat)) return fromHere(wanted.toJson(), wanted.times);
+  return <String, dynamic>{
+    ...rule.toJson(),
+    'until': wanted.until,
+    'count': wanted.times == null ? null : rule.completedCount + wanted.times!,
+  };
+}
+
+/// The reminders of [row] when it moves to the day [to].
+Object? _remindersOn(Map<String, dynamic> row, Object? to) {
+  final Object? reminders = row['reminders'];
+  final DateTime? due = Dates.parse(row['dueDate']);
+  final DateTime? next = Dates.parse(to);
+  if (reminders is! List || due == null || next == null) return reminders;
+  final int days = Dates.daysBetween(due, next);
+  return <Map<String, dynamic>>[
+    for (final Map<String, dynamic> r in asMapList(reminders))
+      ReminderSummary.fromJson(r).later(days).toJson(),
+  ];
+}
+
+/// What the server said, when it was finished, that it had been before.
+Object? _before(String? answer) {
+  try {
+    return jsonDecode(answer ?? '');
+  } on FormatException {
+    return null;
+  }
 }
 
 /// One of a series that moves takes its start along.
@@ -34,6 +87,7 @@ Map<String, dynamic> _moved(Map<String, dynamic> row, Object? to) {
   return <String, dynamic>{
     ...row,
     'dueDate': to,
+    'reminders': _remindersOn(row, to),
     if (start != null && due != null && next != null)
       'startDate': Dates.ymd(
           DateTime(start.year, start.month, start.day + Dates.daysBetween(due, next))),
@@ -52,7 +106,6 @@ Map<String, dynamic> taskJsonFromCreateBody(
 ) {
   final Object? rawTags = body['tags'];
   final Object? rawReminders = body['reminders'];
-  final Object? rawRecurrence = body['recurrence'];
 
   return <String, dynamic>{
     'id': localId,
@@ -81,7 +134,7 @@ Map<String, dynamic> taskJsonFromCreateBody(
             .map((String n) => <String, dynamic>{'id': n, 'name': n, 'color': null})
             .toList()
         : <Map<String, dynamic>>[],
-    'recurrence': _ruleJson(rawRecurrence),
+    'recurrence': _ruleOn(_seriesDay(body), says: (body['recurrence'],)),
     'reminders': rawReminders is List
         ? rawReminders
             .whereType<String>()
@@ -128,6 +181,9 @@ Map<String, dynamic> applyPatchToTaskJson(
     out['estimatedPomos'] = body['estimatedPomos'];
   }
 
+  if (body['dueDate'] case final String to when to.isNotEmpty) {
+    out['reminders'] = _remindersOn(task, to);
+  }
   for (final String dateKey in const <String>['dueDate', 'startDate']) {
     if (!body.containsKey(dateKey)) continue;
     final Object? v = body[dateKey];
@@ -154,12 +210,12 @@ Map<String, dynamic> applyPatchToTaskJson(
         : <Map<String, dynamic>>[];
   }
 
-  if (body.containsKey('recurrence')) {
-    final Object? raw = body['recurrence'];
-    final Object? had = out['recurrence'];
-    // The server takes the word of the rule it has as no change to it.
-    if (raw is! String || had is! Map || had['freq'] != raw) out['recurrence'] = _ruleJson(raw);
-  }
+  out['recurrence'] = _ruleOn(
+    _seriesDay(out),
+    had: task['recurrence'],
+    was: _seriesDay(task),
+    says: body.containsKey('recurrence') ? (body['recurrence'],) : null,
+  );
 
   // It starts no later than it is due.
   if (body.containsKey('dueDate') || body.containsKey('startDate')) {
@@ -253,13 +309,18 @@ List<Task> applyQueue(
           final int i = indexOf(op.target);
           if (i < 0) break;
           final Map<String, dynamic> row = Map<String, dynamic>.from(rows[i]);
+          // It has gone on to its next day since: that was this one, whose answer was lost,
+          // or it was finished elsewhere. The server would not count it once more either.
+          final Object? on = op.body?['on'];
+          if (on != null && on != _day(row['dueDate'])) break;
           row['status'] = 'completed';
           // Recurrence roll-forward is deliberately NOT simulated — the rule
           // lives server-side with its anchorMode and completedCount, so the
           // next due date cannot be computed here. The row shows completed;
           // when the server answers it comes back at its next date and the
           // existing "moved to its next date" notice fires.
-          row['completedAt'] ??= DateTime.now().toIso8601String();
+          row['completedAt'] ??=
+              DateTime.fromMillisecondsSinceEpoch(op.createdAtMs).toUtc().toIso8601String();
           rows[i] = row;
         }
 
@@ -290,10 +351,14 @@ List<Task> applyQueue(
           final int i = indexOf(op.target);
           final Map<String, dynamic>? body = op.body;
           if (i < 0 || body == null) break;
+          final Object? rule = rows[i]['recurrence'];
           rows[i] = <String, dynamic>{
-            ...applyPatchToTaskJson(
-                rows[i], <String, dynamic>{'status': body['status'], 'dueDate': body['dueDate']}),
+            ..._moved(rows[i], _day(body['dueDate'])),
+            'status': body['status'],
             'completedAt': null,
+            // As many are done as there were, or the next one would be left out.
+            if (_before(idMap[body['of']]) case {'completedCount': final int done} when rule is Map)
+              'recurrence': <String, dynamic>{...rule.cast<String, dynamic>(), 'completedCount': done},
           };
         }
 

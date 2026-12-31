@@ -48,7 +48,7 @@ void main() {
 
     // A reminder can be due before the service has started.
     L10n.choice = LanguageChoice.en;
-    await phone.show(id: 7, title: 'Reminder', body: 'Call mum');
+    await phone.show((task: 't7', title: 'Call mum', at: DateTime.fromMillisecondsSinceEpoch(5000)));
     await phone.ringAt(DateTime.now().add(const Duration(minutes: 25)),
         title: 'Focus session finished', body: 'Time for a break.');
     expect(android.dropped, isEmpty);

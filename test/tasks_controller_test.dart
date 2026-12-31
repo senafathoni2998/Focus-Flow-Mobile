@@ -26,7 +26,7 @@ class _SlowRepository implements TaskRepository {
   int asked = 0;
 
   @override
-  Future<List<Task>> list() {
+  Future<List<Task>> list({void Function()? onAnswer}) {
     asked++;
     _open.add(Completer<List<Task>>());
     return _open.last.future;

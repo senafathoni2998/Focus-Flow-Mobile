@@ -7,16 +7,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants.dart';
 import '../../core/date_format.dart';
+import '../../core/notifications.dart';
 import '../../core/recurrence.dart';
 import '../../models/task.dart';
 import '../../providers/filter_provider.dart';
 import '../../providers/lists_provider.dart';
+import '../../providers/session_provider.dart';
 import '../../providers/tags_provider.dart';
 import '../../providers/today_provider.dart';
 import '../../core/offline/queue_flusher.dart';
 import '../../core/offline/queue_op.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/write_queue_provider.dart';
+import '../../widgets/allow_alarms.dart';
 import '../../widgets/common.dart';
 import '../../widgets/unsaved_guard.dart';
 import 'repeat_fields.dart';
@@ -547,6 +550,14 @@ class _TaskEditorScreenState extends ConsumerState<TaskEditorScreen> {
               label: Text(tr('Add reminder')),
             ),
           ),
+          if (_reminders.isNotEmpty)
+            AllowAlarms(
+              tr('With the screen off, Android can be minutes late with a reminder.'),
+              ask: () async {
+                await NotificationService.instance.askToRingOnTime();
+                if (mounted) ref.invalidate(ringsOnTimeProvider);
+              },
+            ),
           if (_isEdit) ...[
             const SizedBox(height: 24),
             _SubtasksSection(

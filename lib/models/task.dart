@@ -95,18 +95,29 @@ class RecurrenceSummary {
 }
 
 class ReminderSummary {
-  ReminderSummary({required this.id, required this.triggerAt});
+  ReminderSummary({required this.id, required this.triggerAt, this.snoozedFrom});
   final String id;
   final DateTime triggerAt;
+
+  /// When it was to ring before it was put off on the web. On another day it goes by this.
+  final DateTime? snoozedFrom;
+
+  /// The same, when its task is [days] later: so many times 24 hours, as `shiftedReminders`
+  /// of the web's `recurrence.ts` has it.
+  ReminderSummary later(int days) => days == 0
+      ? this
+      : ReminderSummary(id: id, triggerAt: (snoozedFrom ?? triggerAt).add(Duration(days: days)));
 
   factory ReminderSummary.fromJson(Map<String, dynamic> j) => ReminderSummary(
         id: asString(j['id']),
         triggerAt: Dates.parse(j['triggerAt']) ?? DateTime.now(),
+        snoozedFrom: Dates.parse(j['snoozedFrom']),
       );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
         'triggerAt': Dates.utcIso(triggerAt),
+        if (snoozedFrom != null) 'snoozedFrom': Dates.utcIso(snoozedFrom!),
       };
 }
 

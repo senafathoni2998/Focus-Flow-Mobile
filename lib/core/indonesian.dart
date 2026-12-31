@@ -624,6 +624,7 @@ const Map<String, String> kIndonesian = <String, String>{
   'Welcome back': 'Selamat datang kembali',
   'What it belongs to was not saved.': 'Induknya tidak tersimpan.',
   'What this belongs to is not on the server yet. See "Unsent changes" in Settings.': 'Induknya belum ada di server. Lihat "Perubahan belum terkirim" di Pengaturan.',
+  'With the screen off, Android can be minutes late with a reminder.': 'Saat layar mati, Android bisa terlambat beberapa menit membunyikan pengingat.',
   'With the screen off, Android can be minutes late to tell you that time is up.': 'Saat layar mati, Android bisa terlambat beberapa menit memberi tahu waktunya habis.',
   'Working on (optional)': 'Sedang mengerjakan (opsional)',
   'Wrong password.': 'Kata sandi salah.',

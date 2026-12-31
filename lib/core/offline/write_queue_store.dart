@@ -199,6 +199,18 @@ class WriteQueueStore {
     return File('${dir.path}/${_fileName(scope)}');
   }
 
+  /// What waits to be sent, for the check in the background (background.dart). It throws
+  /// where [load] sets the file aside. Only the app may do that, for it tells the user.
+  Future<QueueDoc> peek() async {
+    final File? file = await _file();
+    if (file == null || !await file.exists()) return const QueueDoc();
+    final Object? all = jsonDecode(await file.readAsString());
+    if (all case {'version': final int version} when version <= kQueueFormatVersion) {
+      return QueueDoc.fromJson(all);
+    }
+    throw const FormatException(); // from a newer version
+  }
+
   Future<QueueDoc> load() async {
     final File? file = await _file();
     if (file == null) return const QueueDoc();

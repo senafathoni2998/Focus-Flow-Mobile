@@ -11,6 +11,7 @@ import 'package:focusflow_mobile/providers/providers.dart';
 import 'package:focusflow_mobile/providers/reminder_poller.dart';
 import 'package:focusflow_mobile/providers/session_provider.dart';
 import 'package:focusflow_mobile/providers/tasks_provider.dart';
+import 'package:focusflow_mobile/providers/write_queue_provider.dart';
 import 'package:focusflow_mobile/providers/widget_provider.dart';
 
 import 'support/fake_server.dart';
@@ -98,6 +99,21 @@ void main() {
     release();
     await sent;
     expect(chat(), isEmpty);
+  });
+
+  test('something else that says no signs nobody out, and what was changed there goes out later', () async {
+    await until(() => app.read(tasksControllerProvider).hasValue, 'the tasks');
+    server
+      ..expired.add('u1') // it is time for a new token
+      ..elsewhere = true;
+    await app.read(tasksControllerProvider.notifier).create(<String, dynamic>{'title': 'Made there'});
+    expect(app.read(authControllerProvider).status, AuthStatus.authenticated);
+    expect(app.read(pendingOpsProvider), hasLength(1));
+
+    server.elsewhere = false;
+    app.read(queueFlusherProvider).networkIsBack();
+    await until(() => app.read(pendingOpsProvider).isEmpty, 'it to be sent');
+    expect(server.rows('tasks').map((Row t) => t['title']), contains('Made there'));
   });
 
   group('a request that was on its way when the session ended', () {

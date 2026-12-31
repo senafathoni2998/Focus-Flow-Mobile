@@ -9,6 +9,7 @@ import 'features/auth/login_screen.dart';
 import 'features/shell/home_shell.dart';
 import 'providers/auth_provider.dart';
 import 'providers/language_provider.dart';
+import 'providers/reminder_alarms.dart';
 import 'providers/reminder_poller.dart';
 import 'providers/session_provider.dart';
 import 'providers/share_provider.dart';
@@ -56,6 +57,7 @@ class _FocusFlowAppState extends ConsumerState<FocusFlowApp> with WidgetsBinding
     again(context as Element);
     // What was handed to Android has the words in it.
     ref.invalidate(widgetSyncProvider);
+    ref.invalidate(reminderAlarmsProvider);
     NotificationService.instance.sayAgain();
   }
 
@@ -85,6 +87,8 @@ class AuthGate extends ConsumerWidget {
     // Instantiate the reminder poller once, above the screen swap, so it outlives
     // navigation and starts/stops itself with the auth state.
     ref.watch(reminderPollerProvider);
+    // And has Android ring for those to come, for when the app is closed.
+    ref.watch(reminderAlarmsProvider);
     // Started above the auth swap so a share that arrives while signed out is
     // still captured; HomeShell consumes it once there is somewhere to put it.
     ref.watch(shareListenerProvider);

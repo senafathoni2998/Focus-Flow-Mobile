@@ -96,6 +96,7 @@ class _RecordingClient extends ApiClient {
     String path, {
     Map<String, dynamic>? query,
     bool keepCopy = true,
+    void Function()? onAnswer,
   }) async {
     sent.add('$_apiBase$path');
     await Future<void>.delayed(Duration(milliseconds: path == '/tasks' ? 300 : 50));

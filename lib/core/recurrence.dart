@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show setEquals;
+
 import '../models/task.dart';
 import 'date_format.dart';
 import 'l10n.dart';
@@ -31,6 +33,12 @@ class Repeat {
 
   /// How many more times, this one included.
   final int? times;
+
+  /// Whether only the end of the two can differ.
+  bool comesAsOftenAs(Repeat? other) =>
+      other != null &&
+      (freq, interval, anchorMode) == (other.freq, other.interval, other.anchorMode) &&
+      setEquals(byWeekday.toSet(), other.byWeekday.toSet());
 
   /// Says no more than how often, which every server understands.
   bool get isPlain =>

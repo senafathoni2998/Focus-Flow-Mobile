@@ -30,7 +30,7 @@ void main() {
 
       L10n.choice = LanguageChoice.id;
       await phone.init();
-      await phone.show(id: 7, title: 'Reminder', body: 'Call mum');
+      await phone.show((task: 't7', title: 'Call mum', at: DateTime.fromMillisecondsSinceEpoch(5000)));
       final Map<Object?, Object?> shown = last('show');
       expect((shown['title'], shown['body']), ('Pengingat', 'Call mum'));
       final Map<Object?, Object?> android = shown['platformSpecifics']! as Map<Object?, Object?>;

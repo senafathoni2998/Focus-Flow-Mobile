@@ -95,6 +95,9 @@ class FakeServer {
   /// Whether they can get a new one.
   bool refreshes = true;
 
+  /// Something else has its address: the network of a hotel, where nobody has signed in.
+  bool elsewhere = false;
+
   /// One from before tasks could be taken back: it says nothing of `before` or
   /// `trashId`.
   bool old = false;
@@ -147,6 +150,7 @@ class FakeServer {
   void put(String collection, Row row, {String account = 'u1'}) {
     final List<Row> all = rows(collection, account: account);
     final Row next = <String, dynamic>{'updatedAt': _tick(), ...row};
+    _tombstones[account]?.removeWhere((Row t) => t['entityId'] == row['id']); // it is there again
     final int i = all.indexWhere((Row r) => r['id'] == row['id']);
     if (i < 0) {
       all.add(next);
@@ -178,6 +182,13 @@ class FakeServer {
     final String sent = await utf8.decoder.bind(r).join();
     final String path = r.uri.path.replaceFirst('/api/v1', '');
     if (!reachable || cut.contains(path)) return _hangUp(r);
+    if (elsewhere) {
+      r.response
+        ..statusCode = 401
+        ..headers.contentType = ContentType.html
+        ..write('<html>Welcome to the hotel</html>');
+      return r.response.close();
+    }
 
     asked.add(<String>[
       '${r.method} $path',
@@ -227,9 +238,11 @@ class FakeServer {
     }
     if (path == '/auth/refresh') {
       final String id = body['refreshToken'] as String;
-      return refreshes && id == _token(id.split('#').first)
-          ? (200, <String, dynamic>{'accessToken': id, 'refreshToken': id})
-          : (401, <String, dynamic>{'error': 'Sign in again'});
+      if (!refreshes || id != _token(id.split('#').first)) {
+        return (401, <String, dynamic>{'error': 'Sign in again'});
+      }
+      expired.remove(id.split('#').first);
+      return (200, <String, dynamic>{'accessToken': id, 'refreshToken': id});
     }
     if (expired.contains(account) || token != _token(account)) {
       return (401, <String, dynamic>{'error': 'Unauthorized'});
@@ -379,8 +392,11 @@ class FakeServer {
       if (existing['dueDate'] != (before['rolledTo'] as Row)['dueDate']) {
         return (409, <String, dynamic>{'error': 'This task was changed in the meantime.'});
       }
-      put('tasks', <String, dynamic>{'id': parts[1], 'dueDate': before['dueDate'], 'status': before['status']},
-          account: account);
+      put('tasks', <String, dynamic>{
+        'id': parts[1],
+        for (final String what in <String>['dueDate', 'status', 'reminders'])
+          if (before[what] != null) what: before[what],
+      }, account: account);
       return (200, written(parts[1]));
     }
     // Shown on another day than it is on: somebody else has finished it since.
@@ -400,8 +416,20 @@ class FakeServer {
           'dueDate': existing['dueDate'],
           'status': existing['status'],
           'rolledTo': <String, dynamic>{'dueDate': next},
+          'reminders': existing['reminders'],
         };
-        put('tasks', <String, dynamic>{'id': parts[1], 'dueDate': next}, account: account);
+        put('tasks', <String, dynamic>{
+          'id': parts[1],
+          'dueDate': next,
+          if (existing['reminders'] case final List<dynamic> reminders)
+            'reminders': <Row>[
+              for (final Row r in reminders.cast<Row>())
+                <String, dynamic>{
+                  ...r,
+                  'triggerAt': DateTime.parse('${r['triggerAt']}').add(const Duration(days: 1)).toIso8601String(),
+                },
+            ],
+        }, account: account);
         return (200, <String, dynamic>{'recurred': true, if (!old) 'before': before, ...written(parts[1])});
       }
       put('tasks', <String, dynamic>{'id': parts[1], 'status': 'completed'}, account: account);
@@ -514,7 +542,6 @@ class FakeServer {
     final List<Row>? gone = _trash.remove(trashId);
     if (gone == null) return (404, <String, dynamic>{'error': "This can't be undone any more."});
     for (final Row task in gone) {
-      _tombstones[account]?.removeWhere((Row t) => t['entityId'] == task['id']);
       put('tasks', <String, dynamic>{...task, 'updatedAt': _tick()}, account: account);
     }
     return (200, <String, dynamic>{'success': true, 'taskId': gone.first['id']});
@@ -574,6 +601,22 @@ class _Keystore implements TokenStorage {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// The copies of what the server has said.
+class _Copies extends ResponseCache {
+  _Copies({super.directory});
+
+  Completer<void>? slow;
+
+  @override
+  Future<Object?> readAgain(String key) async {
+    final Completer<void>? wait = slow;
+    slow = null;
+    final Object? copy = await super.readAgain(key);
+    await wait?.future;
+    return copy;
+  }
+}
+
 /// The file of the queue, and all that was written to it.
 class _QueueFile extends WriteQueueStore {
   _QueueFile({super.directory});
@@ -605,7 +648,7 @@ class App {
     // Apart, as on a phone. In one folder, signing out deleted the queue together
     // with the copies, and nothing it had left behind there would have shown.
     Directory folder(String name) => Directory('${disk.path}/$name')..createSync();
-    final ResponseCache copies = ResponseCache(directory: folder('response_cache'));
+    final _Copies copies = _Copies(directory: folder('response_cache'));
     final _QueueFile queue = _QueueFile(directory: folder('write_queue'));
     final _Keystore keystore = _Keystore(server.base, account, signedIn: signedIn);
     final ProviderContainer container = ProviderContainer(overrides: <Override>[
@@ -625,10 +668,14 @@ class App {
   }
 
   final ProviderContainer _container;
-  final ResponseCache _copies;
+  final _Copies _copies;
   final _QueueFile _queue;
   final _Keystore _keystore;
   bool _open = true;
+
+  /// Have it take until the returned function is called to read, the next time, what the
+  /// check in the background has heard.
+  void Function() holdNews() => (_copies.slow = Completer<void>()).complete;
 
   /// Have the keystore take until [done] to forget who is signed in.
   void slowToSignOut(Completer<void> done) => _keystore.slow = done;

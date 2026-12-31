@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:focusflow_mobile/core/api_exception.dart';
@@ -529,6 +530,44 @@ void main() {
     // Save must not be refused for something that is nowhere to be seen.
     expect(tester.widget<TextField>(every).controller!.text, '0');
     expect(find.text('1 to 99'), findsOneWidget);
+  });
+
+  group('that Android can be late', () {
+    late bool allowed;
+
+    Future<void> openWith(WidgetTester tester, List<String> reminders) {
+      allowed = false;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall c) async => switch (c.method) {
+                'canScheduleExactNotifications' => allowed,
+                'requestExactAlarmsPermission' => allowed = true,
+                _ => null,
+              });
+      return open(
+        tester,
+        task: Task.fromJson(<String, dynamic>{
+          'id': 't1',
+          'title': 'Water the plants',
+          'reminders': <Map<String, dynamic>>[
+            for (final String at in reminders) <String, dynamic>{'id': at, 'triggerAt': at},
+          ],
+        }),
+      );
+    }
+
+    testWidgets('is said below a reminder, until the phone may ring on the second', (WidgetTester tester) async {
+      await openWith(tester, <String>['2026-12-28T09:00:00.000Z']);
+      expect(find.textContaining('minutes late'), findsOneWidget);
+      await tester.tap(find.text('Allow alarms'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('minutes late'), findsNothing);
+    });
+
+    testWidgets('is not said to who has none', (WidgetTester tester) async {
+      await openWith(tester, <String>[]);
+      expect(find.textContaining('minutes late'), findsNothing);
+    });
   });
 
   group('the time of a new reminder', () {

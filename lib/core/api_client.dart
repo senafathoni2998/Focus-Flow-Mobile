@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'dart:io' show SocketException;
+
 import 'package:dio/dio.dart';
 
 import 'api_exception.dart';
@@ -121,7 +123,16 @@ class ApiClient {
               await storage.clearTokens();
               onSessionExpired?.call();
             }
-            // networkError → propagate the original error, keep the session.
+            // Nobody can say whether the session is over. The request was not let in, so it
+            // counts as one that never went out: nobody is signed out for it, and a change
+            // goes out later. After a 401 it would wait for somebody to sign in.
+            if (result == _RefreshOutcome.networkError) {
+              return handler.next(DioException.connectionError(
+                requestOptions: req,
+                reason: '401',
+                error: const SocketException('401'),
+              ));
+            }
           }
           handler.next(e);
         },
@@ -221,11 +232,13 @@ class ApiClient {
       await storage.saveTokens(access: access, refresh: newRefresh);
       return _RefreshOutcome.refreshed;
     } on DioException catch (err) {
-      final s = err.response?.statusCode;
-      // A 4xx means the refresh token itself is bad → sign out. No response (or a
-      // 5xx) is a transient/network failure → keep the session, don't sign out.
+      // The server says that the refresh token itself is bad → sign out. No response (or
+      // a 5xx) is a transient/network failure → keep the session, don't sign out. So is a
+      // refusal by something else: the sign-in page of a hotel, a limiter, or whatever has
+      // the address of a server at home in another network.
       // Unless the tokens are being replaced just now, or have been since.
-      if (s != null && s >= 400 && s < 500) {
+      final Object? answer = err.response?.data;
+      if (err.response?.statusCode == 401 && answer is Map && answer['error'] != null) {
         return _replacing || await storage.getRefreshToken() != refresh
             ? _RefreshOutcome.networkError
             : _RefreshOutcome.authFailed;
@@ -270,17 +283,20 @@ class ApiClient {
   }
 
   /// Pass [keepCopy] false for an answer that is no use later: it is neither
-  /// stored nor, without a signal, looked for on disk.
+  /// stored nor, without a signal, looked for on disk. [onAnswer] is called when it comes
+  /// from the server, and not from there.
   Future<dynamic> getJson(
     String path, {
     Map<String, dynamic>? query,
     bool keepCopy = true,
+    void Function()? onAnswer,
   }) async {
     final key = _cacheKey(path, query);
     final askedBy = cache?.scope;
     try {
       final r = await _dio.get<dynamic>(path, queryParameters: query);
       final data = _requireJson(r.data, r.statusCode);
+      onAnswer?.call();
       if (keepCopy) {
         // Only successful, well-formed responses are worth keeping, and only for
         // whoever asked: somebody else may have signed in since.
